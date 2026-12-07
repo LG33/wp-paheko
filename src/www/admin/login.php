@@ -54,6 +54,10 @@ if ($session->isLogged()) {
 	}
 }
 
+if (!$app_token) {
+	redirectToWordPressLogin();
+}
+
 $id_field = DynamicFields::get(DynamicFields::getLoginField());
 $id_field_name = $id_field->label;
 $lock = Log::isLocked();

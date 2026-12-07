@@ -20,6 +20,10 @@ else {
 	$session = UserSession::getInstance();
 }
 
+if (!$app_token) {
+	redirectToWordPressLogin();
+}
+
 if (!$session->isOTPRequired()) {
 	Utils::redirect(ADMIN_URL);
 }

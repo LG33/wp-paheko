@@ -22,6 +22,17 @@ function qg($key)
 	return isset($_GET[$key]) ? $_GET[$key] : null;
 }
 
+function redirectToWordPressLogin(): void
+{
+	if (!function_exists('wp_login_url') || !function_exists('home_url') || !function_exists('wp_redirect')) {
+		return;
+	}
+
+	$redirect_to = \home_url(\wp_unslash($_SERVER['REQUEST_URI'] ?? '/'));
+	\wp_redirect(\wp_login_url($redirect_to));
+	exit;
+}
+
 $tpl = Template::getInstance();
 
 $form = new Form;
@@ -33,6 +44,8 @@ $config = Config::getInstance();
 if (!defined('Paheko\LOGIN_PROCESS'))
 {
 	if (!$session->isLogged()) {
+		redirectToWordPressLogin();
+
 		if ($session->isOTPRequired()) {
 			Utils::redirect(ADMIN_URL . 'login_otp.php');
 		}
