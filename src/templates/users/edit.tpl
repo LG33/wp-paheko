@@ -19,7 +19,7 @@
 			{/if}
 
 			{if !$user->is_parent}
-				{input type="list" name="id_parent" label="Rattacher à un membre" target="!users/selector.php?no_children=1" help="Permet de regrouper les personnes d'un même foyer par exemple. Sélectionner ici le membre responsable." default=$user->getParentSelector() can_delete=true}
+				{input type="list" name="id_parent" label="Rattacher à un membre" target="!users/selector.php?no_children=1" help="Permet de regrouper les personnes d'un même foyer par exemple. Sélectionner ici le membre référent." default=$user->getParentSelector() can_delete=true}
 			{/if}
 			</dl>
 		</fieldset>

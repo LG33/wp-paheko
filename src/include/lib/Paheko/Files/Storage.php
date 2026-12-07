@@ -69,9 +69,12 @@ class Storage
 				$file->deleteCache();
 			}
 
-			// Don't index versioned files as trashed
-			if ($file->context() === $file::CONTEXT_TRASH && strpos($file->path, $file::CONTEXT_TRASH . $file::CONTEXT_VERSIONS) === 0) {
-				$file->set('trash', $file->modified);
+			// Set trash property
+			if (!$file->isDir()
+				&& $file->context() === $file::CONTEXT_TRASH
+				&& preg_match('/^trash\/(\d{4}-\d\d-\d\d\.\d{6})/', $file->parent, $match))
+			{
+				$file->set('trash', \DateTime::createFromFormat('Y-m-d.His', $match[1]));
 			}
 
 			// Re-create MD5 hash

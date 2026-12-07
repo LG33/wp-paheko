@@ -9,12 +9,13 @@ use Paheko\Web\Render\Render;
 use Paheko\Entities\Web\Page;
 use Paheko\Entities\Files\File;
 use KD2\SimpleDiff;
+use KD2\Form;
 
 require_once __DIR__ . '/_inc.php';
 
 $session->requireAccess($session::SECTION_WEB, $session::ACCESS_WRITE);
 
-$page = Web::get(qg('id'));
+$page = Web::get(Form::getQueryInt('id') ?? 0);
 
 if (!$page) {
 	throw new UserException('Page inconnue');

@@ -41,11 +41,9 @@ class Service extends Entity
 		$this->assert(null === $this->start_date || $this->end_date >= $this->start_date, 'La date de fin de validité ne peut être avant la date de début');
 	}
 
-	public function importForm(?array $source = null)
+	public function importForm(?array $source = null): void
 	{
-		if (null === $source) {
-			$source = $_POST;
-		}
+		$source ??= $_POST;
 
 		if (isset($source['period'])) {
 			if (1 == $source['period']) {
@@ -57,10 +55,6 @@ class Service extends Entity
 			else {
 				$source['duration'] = $source['start_date'] = $source['end_date'] = null;
 			}
-		}
-
-		if (isset($source['archived_present']) && empty($source['archived'])) {
-			$source['archived'] = false;
 		}
 
 		parent::importForm($source);
@@ -78,6 +72,8 @@ class Service extends Entity
 			'id_user' => [
 			],
 			'end_date' => [
+			],
+			'duration' => [
 			],
 			'service_label' => [
 				'select' => 's.label',
@@ -155,8 +151,14 @@ class Service extends Entity
 
 		$list->orderBy('paid', true);
 
+		$list->setModifier(function (&$row) {
+			$status = Services::getSubscriptionStatus($row);
+			$row->status_label = $status[0];
+			$row->status_color = $status[1];
+		});
+
 		$list->setExportCallback(function (&$row) {
-			$row->status = $row->status == -1 ? 'En retard' : ($row->status == 1 ? 'En cours' : '');
+			$row->status = $row->status_label;
 			$row->paid = $row->paid ? 'Oui' : 'Non';
 			$row->expiry = Utils::parseDateTime($row->expiry, Date::class);
 			$row->date = Utils::parseDateTime($row->date, Date::class);

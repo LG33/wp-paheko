@@ -22,7 +22,7 @@
 	?>
 	<tbody>
 		<tr>
-			<td rowspan="{$lines_count}" class="num">{if $transaction.id}<a href="{$admin_url}acc/transactions/details.php?id={$transaction.id}">#{$transaction.id}</a>{/if}</td>
+			<td rowspan="{$lines_count}" class="num">{if $transaction.id}<a href="{$admin_url}acc/transactions/details.php?id={$transaction.id}">{$transaction.id}</a>{/if}</td>
 			<td rowspan="{$lines_count}">
 				{if $diff.transaction.reference}
 					<del>{$diff.transaction.reference[0]}</del><br />

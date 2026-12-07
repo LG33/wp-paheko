@@ -17,7 +17,7 @@ $csrf_key = 'service_delete_' . $service->id();
 $has_subscriptions = $service->hasSubscriptions();
 
 $form->runIf('delete', function () use ($service, $has_subscriptions) {
-	if ($has_subscriptions && 0 !== strnatcasecmp($service->label, trim((string) f('confirm_delete')))) {
+	if ($has_subscriptions && 0 !== Utils::unicodeCaseComparison($service->label, trim((string) f('confirm_delete')))) {
 		throw new UserException('Merci de recopier le nom de l\'activité correctement pour confirmer la suppression.');
 	}
 

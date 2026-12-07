@@ -25,7 +25,7 @@
 				<dt>Statut</dt>
 				<?php $public = (int) (null === $search->id_user); ?>
 				{input type="radio" name="public" value="0" default=$public label="Recherche privée" help="Visible seulement par moi-même"}
-				{if $session->canAccess($access_section, $session::ACCESS_WRITE)}
+				{if $session->canAccess($access_section, $session::ACCESS_ADMIN)}
 					{input type="radio" name="public" value="1" default=$public label="Recherche publique" help="Visible par tous les membres ayant accès à la gestion '%s'"|args:$target_label}
 				{/if}
 				<dt>Type</dt>

@@ -998,3 +998,12 @@ Données disponibles :
 * `thumbnail_url`
 * `download_url`
 * `preview_html`
+* `link_html`
+
+Note : il est aussi possible de lister les fichiers d'un autre répertoire / module, en indiquant dans `path` un chemin qui commence par un slash. Exemple pour lister les fichiers de l'extension `stock_velos` :
+
+```
+{{#files path="/ext/p/stock_velos" recursive=true}}
+…
+{{/files}}
+```

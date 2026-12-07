@@ -20,17 +20,20 @@ if ($id) {
 	if (!$s) {
 		throw new UserException('Recherche inconnue ou invalide');
 	}
+
+	if ($s->id_user && $session->user()->id() !== $s->id_user) {
+		throw new UserException('Vous n\'avez pas accès à cette recherche');
+	}
 }
 else {
 	$s = Search::create(CURRENT_SEARCH_TARGET);
 }
 
-$p = $s->populate($session);
-$tpl->assign($p);
+$default = $s->populate($session);
 
 $list = $results = $header = $count = null;
 
-if (!$p['default']) {
+if (!$default) {
 	try {
 		if ($s->type == $s::TYPE_JSON) {
 			$list = $s->getDynamicList();
@@ -57,6 +60,7 @@ if (!$p['default']) {
 $schema = $s->schema();
 $columns = $s->getAdvancedSearch()->columns();
 $columns = array_filter($columns, fn($c) => $c['label'] ?? null && $c['type'] ?? null); // remove columns only for dynamiclist
+$columns = array_filter($columns, fn($c) => !($c['restricted'] ?? false)); // remove restricted columns from list
 
 if (CURRENT_SEARCH_TARGET === SE::TARGET_USERS) {
 	 $save_action_url = '!users/saved_searches.php?edit';
@@ -80,7 +84,10 @@ else {
 
 $save_action_url = Utils::getLocalURL($save_action_url);
 
+$operators = $s->getAdvancedSearch()::OPERATORS;
+
 $tpl->assign(compact('s', 'list', 'header', 'results', 'columns', 'count',
+	'operators',
 	'schema', 'title', 'save_action_url'));
 
 $tpl->display($template_path);

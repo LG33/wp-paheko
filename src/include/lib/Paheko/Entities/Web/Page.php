@@ -40,6 +40,18 @@ class Page extends Entity
 	protected \DateTime $modified;
 	protected string $content;
 
+	// Don't allow setting inherited_status directly
+	const FORM_PROPERTIES = [
+		'id_parent',
+		'uri',
+		'title',
+		'type',
+		'status',
+		'format',
+		'published',
+		'content',
+	];
+
 	protected string $_path;
 	protected array $_breadcrumbs;
 
@@ -90,7 +102,6 @@ class Page extends Entity
 		$page->importForm($data);
 		$page->published = new \DateTime;
 		$page->modified = new \DateTime;
-		$page->type = $type;
 
 		$db = DB::getInstance();
 		if ($db->test(self::TABLE, 'uri = ?', $page->uri)) {
@@ -253,16 +264,19 @@ class Page extends Entity
 			WHERE a.id_page = ? AND a.id = ?;', $this->id(), $id) ?: null;
 	}
 
-	public function syncSearch(): void
+	public function rebuildSearchIndex(): void
 	{
-		if ($this->format == Render::FORMAT_ENCRYPTED) {
+		if ($this->format === Render::FORMAT_ENCRYPTED) {
 			$content = null;
 		}
+		elseif ($this->format === Render::FORMAT_MARKDOWN) {
+			$content = Utils::stripMarkdown($this->content);
+		}
 		else {
-			$content = $this->render();
+			$content = html_entity_decode(strip_tags($this->render())); // FIXME: remove when SkrivML is deleted (1.4)
 		}
 
-		$this->dir()->indexForSearch($content, $this->title, 'text/html');
+		DB::getInstance()->preparedQuery('REPLACE INTO web_search (docid, title, content) VALUES (?, ?, ?);', $this->id(), $this->title, $content);
 	}
 
 	public function saveNewVersion(?int $user_id = null): bool
@@ -299,11 +313,8 @@ class Page extends Entity
 		return $r;
 	}
 
-	public function save(bool $selfcheck = true): bool
+	protected function beforeSelfCheck(): void
 	{
-		$dir = null;
-		$old_uri = null;
-
 		// Set default status
 		if (!isset($this->status)) {
 			$this->set('status', self::STATUS_ONLINE);
@@ -314,7 +325,7 @@ class Page extends Entity
 		}
 
 		if (!isset($this->format)) {
-			$this->set('format', self::FORMAT_MARKDOWN);
+			$this->set('format', Render::FORMAT_MARKDOWN);
 		}
 
 		if (!isset($this->published)) {
@@ -328,60 +339,54 @@ class Page extends Entity
 			$this->set('inherited_status', $this->status);
 		}
 
-		if ($this->isModified('uri')) {
-			$dir = Files::get(File::CONTEXT_WEB . '/' . $this->getModifiedProperty('uri'));
-		}
-
-		if ($this->isModified('uri') && $this->exists()) {
-			$old_uri = $this->getModifiedProperty('uri');
-		}
-
 		// Update modified date if required
 		if (count($this->_modified) && !isset($this->_modified['modified'])) {
 			$this->set('modified', new \DateTime);
 		}
+	}
 
-		$update_search = $this->isModified('content') || $this->isModified('title');
-		$update_children = $this->isModified('status')
-			|| $this->isModified('id_parent')
-			|| !$this->exists();
+	protected function afterSave(array $modified): void
+	{
+		// rename attachments directory if it exists
+		if (in_array('uri', $modified)) {
+			$dir = Files::get(File::CONTEXT_WEB . '/' . $this->getModifiedProperty('uri'));
 
-		parent::save($selfcheck);
-
-		if ($dir) {
-			$dir->rename($this->dir_path());
+			if ($dir) {
+				$dir->rename($this->dir_path());
+			}
 		}
 
-		if ($update_children) {
+		if (!$this->exists()
+			|| in_array('status', $modified, true)
+			|| in_array('id_parent', $modified, true)) {
 			Web::updateChildrenInheritedStatus();
 		}
 
-		if ($update_search) {
-			$this->syncSearch();
+		if (in_array('content', $modified, true)
+			|| in_array('title', $modified, true)) {
+			$this->rebuildSearchIndex();
 		}
 
 		// Keep trace of old URIs so that a page that has been moved will get a redirect
-		if ($old_uri) {
+		if (in_array('uri', $modified, true) && $this->exists()) {
+			$old_uri = $this->getModifiedProperty('uri');
 			DB::getInstance()->preparedQuery('REPLACE INTO web_pages_uris (id_page, uri) VALUES (?, ?);', $this->id(), $old_uri);
 		}
 
+		// We can'y just clear cache for current URL, as there might be other cached pages
+		// referencing this page
 		Cache::clear();
-
-		return true;
 	}
 
-	public function delete(): bool
+	protected function afterDelete(): void
 	{
 		$dir = $this->dir();
 
-		$r = parent::delete();
-
-		if ($r && $dir) {
+		if ($dir) {
 			$dir->delete();
 		}
 
 		Cache::clear();
-		return $r;
 	}
 
 	public function set(string $key, $value)
@@ -435,11 +440,9 @@ class Page extends Entity
 		}
 	}
 
-	public function importForm(?array $source = null)
+	public function importForm(?array $source = null): void
 	{
-		if (null === $source) {
-			$source = $_POST;
-		}
+		$source ??= $_POST;
 
 		if (isset($source['date']) && isset($source['date_time'])) {
 			$source['published'] = $source['date'] . ' ' . $source['date_time'];
@@ -468,7 +471,7 @@ class Page extends Entity
 			$this->set('format', Render::FORMAT_MARKDOWN);
 		}
 
-		return parent::importForm($source);
+		parent::importForm($source);
 	}
 
 	public function getBreadcrumbs(): array
@@ -630,6 +633,16 @@ class Page extends Entity
 
 	public function isOnline(): bool
 	{
-		return $this->status !== self::STATUS_DRAFT;
+		return $this->status === self::STATUS_ONLINE;
+	}
+
+	public function isVisible(): bool
+	{
+		return $this->status === self::STATUS_PRIVATE || $this->status === self::STATUS_ONLINE;
+	}
+
+	public function isDraft(): bool
+	{
+		return $this->status === self::STATUS_DRAFT;
 	}
 }

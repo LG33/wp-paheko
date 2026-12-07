@@ -6,23 +6,7 @@
 
 {if !$only}
 <dl class="cotisation">
-	<dt>Statut des inscriptions</dt>
-	{foreach from=$services item="service"}
-	<dd{if $service.archived} class="disabled"{/if}>
-		{$service.label}
-		{if $service.archived} <em>(activité passée)</em>{/if}
-		{if $service.status == -1 && $service.end_date} — expirée
-		{elseif $service.status == -1} — <b class="error">en retard</b>
-		{elseif $service.status == 1 && $service.end_date} — <b class="confirm">en cours</b>
-		{elseif $service.status == 1} — <b class="confirm">à jour</b>{/if}
-		{if $service.status.expiry_date} — expire le {$service.expiry_date|date_short}{/if}
-		{if !$service.paid} — <b class="error">À payer&nbsp;!</b>{/if}
-	</dd>
-	{foreachelse}
-	<dd>
-		Ce membre n'est actuellement inscrit à aucune activité ou cotisation.
-	</dd>
-	{/foreach}
+	{include file="services/user/_shortlist.tpl" services=$services}
 	{if !$only && !$after}
 	<dt>Nombre d'inscriptions pour ce membre</dt>
 	<dd>
@@ -38,6 +22,14 @@
 	</p>
 {/if}
 
+<h3 class="ruler">Historique de toutes les inscriptions</h3>
+
+{if $session->canAccess($session::SECTION_USERS, $session::ACCESS_ADMIN)}
+<p class="actions">
+	{exportmenu href="?id=%d"|args:$user_id right=true label="Exporter cette liste…"}
+</p>
+{/if}
+
 {include file="common/dynamic_list_head.tpl"}
 
 	{foreach from=$list->iterate() item="row"}
@@ -46,7 +38,7 @@
 			<td>{$row.fee}</td>
 			<td>{$row.date|date_short}</td>
 			<td>{$row.expiry|date_short}</td>
-			<td>{if $row.paid}<b class="confirm">Oui</b>{else}<b class="error">Non</b>{/if}</td>
+			<td>{if $row.paid}{tag status="green" label="Payé"}{else}{tag status="red" label="À payer"}{/if}</td>
 			<td class="money">{if $row.expected_amount}{$row.amount|raw|money_currency:false}
 				{if $row.amount}<br /><small class="help">(sur {$row.expected_amount|raw|money_currency:false})</small>{/if}
 				{/if}
@@ -64,12 +56,6 @@
 			{/if}
 
 			{if $session->canAccess($session::SECTION_USERS, $session::ACCESS_WRITE)}
-				{if $row.paid}
-					{linkbutton shape="reset" label="Marquer comme non payé" href="?id=%d&su_id=%d&paid=0"|args:$user_id,$row.id}
-				{else}
-					{linkbutton shape="check" label="Marquer comme payé" href="?id=%d&su_id=%d&paid=1"|args:$user_id,$row.id}
-				{/if}
-				<br />
 				{linkbutton shape="edit" label="Modifier" href="edit.php?id=%d"|args:$row.id}
 				{linkbutton shape="delete" label="Supprimer" href="delete.php?id=%d"|args:$row.id}
 			{/if}

@@ -29,6 +29,13 @@ class Year extends Entity
 	protected int $status = self::OPEN;
 	protected int $id_chart;
 
+	const FORM_PROPERTIES = [
+		'label',
+		'start_date',
+		'end_date',
+		'id_chart',
+	];
+
 	const OPEN = 0;
 	const CLOSED = 1;
 	const LOCKED = 2;
@@ -60,6 +67,9 @@ class Year extends Entity
 		parent::selfCheck();
 
 		if ($this->exists()) {
+			// Cannot change chart after year is created
+			$this->assert(!$this->isModified('id_chart'));
+
 			$this->assert(
 				!$db->test(Transaction::TABLE, 'id_year = ? AND date < ?', $this->id(), $this->start_date->format('Y-m-d')),
 				'Des écritures de cet exercice ont une date antérieure à la date de début de l\'exercice.'
@@ -114,7 +124,8 @@ class Year extends Entity
 		$closing_id = $this->accounts()->getClosingAccountId();
 
 		if (!$closing_id) {
-			throw new UserException('Aucun compte n\'est indiqué comme compte de clôture dans le plan comptable');
+			$number = $this->accounts()->getCodeForLocalType(Account::TYPE_CLOSING);
+			throw new UserException(sprintf('Aucun compte n\'est indiqué comme compte de clôture (code %s) dans le plan comptable', $number));
 		}
 
 		$this->set('status', self::OPEN);
@@ -189,7 +200,7 @@ class Year extends Entity
 		);
 	}
 
-	public function delete(): bool
+	protected function beforeDelete(): void
 	{
 		$db = DB::getInstance();
 		$ids = $db->getAssoc('SELECT id, id FROM acc_transactions WHERE id_year = ?;', $this->id());
@@ -202,8 +213,6 @@ class Year extends Entity
 
 		// Manual delete of transactions, as there is a voluntary safeguard in SQL: no cascade
 		$db->preparedQuery('DELETE FROM acc_transactions WHERE id_year = ?;', $this->id());
-
-		return parent::delete();
 	}
 
 	public function zipAllAttachments(?string $target, ?Session $session): void
@@ -280,7 +289,7 @@ class Year extends Entity
 		}
 	}
 
-	public function importForm(?array $source = null)
+	public function importForm(?array $source = null): void
 	{
 		$this->assertCanBeModified(false);
 
@@ -290,7 +299,7 @@ class Year extends Entity
 			$source['status'] = !empty($source['locked']) ? self::LOCKED : self::OPEN;
 		}
 
-		return parent::importForm($source);
+		parent::importForm($source);
 	}
 
 	public function saveProvisional(array $lines)

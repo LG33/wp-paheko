@@ -49,6 +49,9 @@ class Share extends Entity
 	protected ?DateTime $expiry;
 	protected ?string $password;
 
+	// password is never set directly
+	// expiry is set from TTL
+	const FORM_PROPERTIES = ['option'];
 
 	public function selfCheck(): void
 	{
@@ -90,7 +93,7 @@ class Share extends Entity
 		return $hash . ':' . hash_hmac('sha256', $hash, LOCAL_SECRET_KEY . $this->password . $this->id());
 	}
 
-	public function importForm(?array $source = null)
+	public function importForm(?array $source = null): void
 	{
 		$source ??= $_POST;
 
@@ -103,6 +106,6 @@ class Share extends Entity
 	 		unset($source['password']);
 	 	}
 
-	 	parent::import($source);
+		parent::importForm($source);
 	}
 }

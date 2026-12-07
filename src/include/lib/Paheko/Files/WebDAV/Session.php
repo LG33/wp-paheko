@@ -4,12 +4,15 @@ namespace Paheko\Files\WebDAV;
 
 use Paheko\API_Credentials;
 use Paheko\DB;
+use Paheko\Log;
 use Paheko\Users\DynamicFields;
 use Paheko\Users\Users;
 use Paheko\Entities\Users\Category;
 use Paheko\Entities\Users\User;
 
 use Paheko\Users\Session as UserSession;
+
+use KD2\WebDAV\Exception;
 
 use const Paheko\{WWW_URL};
 
@@ -30,12 +33,69 @@ class Session extends UserSession
 		}
 
 		$name = DynamicFields::getFirstNameField();
-		$this->user = (new User)->import([$name => $login . ' (API)']);
+		// Create a fake user object
+		$this->user = new User;
+		$this->user->import([$name => $login . ' (API)']);
 
-		$this->_permissions = [];
+		// We need to manually set permissions here
+		$permissions = [];
 
 		foreach (Category::PERMISSIONS as $perm => $data) {
-			$this->_permissions[$perm] = $access;
+			$permissions[$perm] = $access;
+		}
+
+		$this->user->setPermissions($permissions);
+
+		return true;
+	}
+
+	public function loginDAV($login, $password): bool
+	{
+		if (Log::isLocked()) {
+			throw new Exception(sprintf("Vous avez dépassé la limite de tentatives de connexion.\nMerci d'attendre %d minutes avant de ré-essayer de vous connecter.", Log::LOCKOUT_DELAY/60));
+		}
+
+		$db = DB::getInstance();
+		$login_field = DynamicFields::getLoginField();
+		$sql = sprintf('SELECT u.id, u.password, u.otp_secret IS NOT NULL AS otp_secret,
+			c.perm_connect, c.perm_documents
+			FROM users u INNER JOIN users_categories c ON u.id_category = c.id
+			WHERE u.%s = ?;', $db->quoteIdentifier($login_field));
+		$user = $db->first($sql, $login);
+
+		$invalid_exception = new Exception('Identifiant inconnu ou mauvaise mot de passe', 401);
+
+		if (!$user || !$user->password) {
+			throw $invalid_exception;
+		}
+		elseif ($user->perm_connect < Session::ACCESS_READ
+			|| $user->perm_documents < Session::ACCESS_READ) {
+			throw new Exception('Vous n\'avez pas le droit de vous connecter ou d\'accéder aux fichiers', 401);
+		}
+		elseif ($user->otp_secret) {
+			$user = Users::get($user->id);
+
+			if ($user->useAppPassword($password)) {
+				$this->user = $user;
+				return true;
+			}
+
+			if (password_verify($password, $user->password)) {
+				throw new Exception('Votre compte utilise la double authentification, vous ne pouvez pas utiliser votre mot de passe pour vous connecter à WebDAV. Merci de créer un mot de passe d\'application.', 401);
+			}
+			else {
+				throw $invalid_exception;
+			}
+		}
+
+		$logged = parent::login($login, $password, false);
+
+		if ($logged === self::REQUIRE_OTP) {
+			// Shouldn't happen, but you never know
+			throw new Exception('Votre compte utilise la double authentification, vous ne pouvez pas utiliser votre mot de passe pour vous connecter à WebDAV.', 401);
+		}
+		elseif ($logged === false) {
+			throw $invalid_exception;
 		}
 
 		return true;
@@ -106,6 +166,10 @@ class Session extends UserSession
 			return null;
 		}
 
+		if (!$token->user_password) {
+			throw new Exception('Unable to do app login when user is virtual', 401);
+		}
+
 		$new_token = base_convert(sha1(random_bytes(10)), 16, 36);
 		$selector = 'app_' . substr($new_token, 0, 16);
 		$selector = $this->createSelectorValues($token->user_id, $token->user_password, null, $selector);
@@ -117,7 +181,11 @@ class Session extends UserSession
 		return compact('login', 'password');
 	}
 
-
+	/**
+	 * Create longer-lived app sessions (3 months)
+	 * They are used by NextCloud/ownCloud apps
+	 * They are different from app_password which is used for users with TOTP enabled
+	 */
 	public function createAppCredentials(): \stdClass
 	{
 		if (!$this->isLogged()) {

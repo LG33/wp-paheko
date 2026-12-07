@@ -33,7 +33,9 @@ use const Paheko\{
 	HTTP_LOG_FILE,
 	WEBDAV_LOG_FILE,
 	WOPI_LOG_FILE,
-	LOCAL_SECRET_KEY
+	LOCAL_SECRET_KEY,
+	DETECT_SUSPICIOUS_IPS,
+	DB_FILE
 };
 
 class Router
@@ -63,6 +65,19 @@ class Router
 	static public function route(?string $uri = null): void
 	{
 		$uri = self::getRequestURI($uri);
+		$raw_uri = rawurldecode($uri);
+
+		// Just a quick sanity check
+		if (false !== strpos($raw_uri, '../')) {
+			throw new UserException('Nice try. Please report any finding on our bug bounty ;)', 403);
+		}
+
+		// Just to make sure that the router can never be used to access the database,
+		// even if other protections fail
+		if (false !== strpos($raw_uri, basename(DB_FILE))
+			|| false !== strpos($raw_uri, 'config.local.php')) {
+			throw new UserException('Nice try! Please report any finding on our bug bounty ;)', 403);
+		}
 
 		// Redirect if there is a double slash
 		if (false !== strpos($uri, '//')) {
@@ -180,7 +195,9 @@ class Router
 			return;
 		}
 		// Don't try to route paths with no slash, files are always in a sub-directory
-		elseif ($uri && false !== strpos($uri, '/') && self::routeFile($uri)) {
+		elseif ($uri
+			&& false !== strpos($uri, '/')
+			&& self::routeFile($uri)) {
 			return;
 		}
 		elseif (is_numeric($uri[0] ?? '')
@@ -209,14 +226,6 @@ class Router
 
 	static public function routeFile(string $uri): bool
 	{
-		// Redirect old sharing links (pre 1.3.7), FIXME: remove this after 1.5.0
-		if (isset($_GET['s'])) {
-			$_GET['path'] = $uri;
-			$_GET['hash'] = $_GET['s'];
-			require ROOT . '/www/admin/share_legacy.php';
-			return true;
-		}
-
 		$context = strtok($uri, '/');
 		strtok('');
 
@@ -279,6 +288,10 @@ class Router
 
 	static public function markClientSuspicious(): void
 	{
+		if (!DETECT_SUSPICIOUS_IPS) {
+			return;
+		}
+
 		$db = DB::getInstance();
 		$expiry = new \DateTime('+7 days');
 		$db->preparedQuery('REPLACE INTO web_suspicious_clients (ip, expiry) VALUES (?, ?);', Utils::getIP(), $expiry);
@@ -286,6 +299,10 @@ class Router
 
 	static public function blockSuspiciousClient(): bool
 	{
+		if (!DETECT_SUSPICIOUS_IPS) {
+			return false;
+		}
+
 		$db = DB::getInstance();
 		$ip = Utils::getIP();
 

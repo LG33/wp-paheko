@@ -5,6 +5,7 @@ namespace Paheko;
 use Paheko\Files\Storage;
 use Paheko\Users\Session;
 use Paheko\Accounting\Charts;
+use Paheko\Web\Web;
 
 use KD2\HTTP;
 use KD2\FossilInstaller;
@@ -159,6 +160,29 @@ class Upgrade
 				$db->commitSchemaUpdate();
 			}
 
+			if (version_compare($v, '1.3.21', '<')) {
+				$db->beginSchemaUpdate();
+				$db->import(ROOT . '/include/migrations/1.3/1.3.21.sql');
+				Web::rebuildSearchIndex();
+				$db->commitSchemaUpdate();
+			}
+
+			if (version_compare($v, '1.3.22', '<')) {
+				require ROOT . '/include/migrations/1.3/1.3.22.php';
+			}
+
+			if (version_compare($v, '1.3.23', '<')) {
+				require ROOT . '/include/migrations/1.3/1.3.23.php';
+			}
+
+			if (version_compare($v, '1.3.24', '<')) {
+				require ROOT . '/include/migrations/1.3/1.3.24.php';
+			}
+
+			if (version_compare($v, '1.3.25', '<')) {
+				require ROOT . '/include/migrations/1.3/1.3.25.php';
+			}
+
 			Plugins::upgradeAllIfRequired();
 
 			// Vérification de la cohérence des clés étrangères
@@ -273,7 +297,7 @@ class Upgrade
 	static public function getInstaller(): FossilInstaller
 	{
 		if (!isset(self::$installer)) {
-			$i = new FossilInstaller(WEBSITE, ROOT, CACHE_ROOT, '!^paheko-(.*)\.tar\.gz$!');
+			$i = new FossilInstaller(WEBSITE, ROOT, CACHE_ROOT, '!^paheko-(.*)\.zip$!');
 			$i->setPublicKeyFile(ROOT . '/pubkey.asc');
 
 			if (0 === strpos(CACHE_ROOT, ROOT)) {

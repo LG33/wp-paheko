@@ -9,9 +9,9 @@ DEB_ARCH_NAME=all
 
 PACKAGE_VERSION=`cat ../../src/VERSION`
 
-[ ! -f ../paheko-${PACKAGE_VERSION}.tar.gz ] && (cd ../../src; make release)
+[ ! -f ../paheko-${PACKAGE_VERSION}.zip ] && (cd ../../src; make release)
 
-tar xzvf ../paheko-${PACKAGE_VERSION}.tar.gz -C /tmp
+unzip ../paheko-${PACKAGE_VERSION}.zip -d /tmp
 
 SRCDIR="/tmp/paheko-${PACKAGE_VERSION}"
 

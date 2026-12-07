@@ -17,8 +17,24 @@ use Paheko\Web\Render\Render;
 
 use Paheko\Files\Files;
 
-use const Paheko\{USE_CRON, MAIL_SENDER, MAIL_RETURN_PATH, DISABLE_EMAIL, WWW_URL, ADMIN_URL, SECRET_KEY, MAIL_TEST_RECIPIENTS};
-use const Paheko\{SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASSWORD, SMTP_SECURITY, SMTP_HELO_HOSTNAME, SMTP_MAX_MESSAGES_PER_SESSION};
+use const Paheko\{
+	USE_CRON,
+	MAIL_SENDER,
+	MAIL_RETURN_PATH,
+	DISABLE_EMAIL,
+	WWW_URL,
+	ADMIN_URL,
+	SECRET_KEY,
+	LOCAL_SECRET_KEY,
+	MAIL_TEST_RECIPIENTS,
+	SMTP_HOST,
+	SMTP_PORT,
+	SMTP_USER,
+	SMTP_PASSWORD,
+	SMTP_SECURITY,
+	SMTP_HELO_HOSTNAME,
+	SMTP_MAX_MESSAGES_PER_SESSION
+};
 
 use KD2\SMTP;
 use KD2\SMTP_Exception;
@@ -81,7 +97,8 @@ class Emails
 					if ($style_tag) {
 						$css_parser->import($style_tag->textContent);
 					}
-				} catch (\InvalidArgumentException $e) {
+				}
+				catch (\InvalidArgumentException $e) {
 					$css_parser = false;
 					unset($doc);
 					libxml_use_internal_errors(false);
@@ -128,12 +145,6 @@ class Emails
 			return null;
 		}
 
-		foreach ($attachments as $i => $file) {
-			if (!is_object($file) || !($file instanceof File) || $file->context() != $file::CONTEXT_ATTACHMENTS) {
-				throw new \InvalidArgumentException(sprintf('Attachment #%d is not a valid file', $i));
-			}
-		}
-
 		$list = [];
 
 		// Build email list
@@ -147,11 +158,13 @@ class Emails
 				$user = $r['user'] ?? null;
 				$data = $r['data'] ?? null;
 				$pgp_key = $r['pgp_key'] ?? null;
-			} elseif (is_object($r) && $r instanceof User) {
+			}
+			elseif (is_object($r) && $r instanceof User) {
 				$user = $r;
 				$data = $r->asArray();
 				$pgp_key = $user->pgp_key ?? null;
-			} elseif (is_object($r)) {
+			}
+			elseif (is_object($r)) {
 				$user = $r->user ?? null;
 				$data = $r->data ?? null;
 				$pgp_key = $user->pgp_key ?? ($r->pgp_key ?? null);
@@ -168,7 +181,8 @@ class Emails
 			// Get email list from user object
 			elseif ($user) {
 				$emails = $user->getEmails();
-			} else {
+			}
+			else {
 				// E-mail not found
 				continue;
 			}
@@ -206,11 +220,8 @@ class Emails
 			$template->toggleSafeMode(true);
 		}
 
-		$signal = Plugins::fire(
-			'email.queue.before',
-			true,
-			compact('context', 'recipients', 'sender', 'subject', 'content', 'attachments')
-		);
+		$signal = Plugins::fire('email.queue.before', true,
+			compact('context', 'recipients', 'sender', 'subject', 'content', 'attachments'));
 
 		// queue handling was done by a plugin, stop here
 		if ($signal && $signal->isStopped()) {
@@ -229,17 +240,14 @@ class Emails
 		if ($markdown && !$template) {
 			$html = Render::render(Render::FORMAT_MARKDOWN, null, $text);
 			$content = Render::render(Render::FORMAT_PLAINTEXT, null, $text);
-		} elseif (!$template) {
+		}
+		elseif (!$template) {
 			$html = Utils::linkifyURLs(nl2br(htmlspecialchars($text)));
 		}
 
 		foreach ($recipients as $recipient => $r) {
 			$data = $r['data'];
 			$recipient_pgp_key = $r['pgp_key'];
-
-			// We won't try to reject invalid/optout recipients here,
-			// it's done in the queue clearing (more efficient)
-			$recipient_hash = Email::getHash($recipient);
 
 			// Replace placeholders in template: {{$name}}, etc.
 			if ($template) {
@@ -254,10 +262,12 @@ class Emails
 					$content_html = Render::render(Render::FORMAT_MARKDOWN, null, $content);
 					// Remove markdown code from plaintext email
 					$content = Render::render(Render::FORMAT_PLAINTEXT, null, $content);
-				} else {
+				}
+				else {
 					$content_html = Utils::linkifyURLs(nl2br(htmlspecialchars($content)));
 				}
-			} else {
+			}
+			else {
 				$content_html = $html;
 				$content = $text;
 			}
@@ -266,61 +276,25 @@ class Emails
 			// but personal messages, reminders, and mailings are sent wrapped in the
 			// global HTML template
 			if (!$is_system) {
-				if ($context === self::CONTEXT_BULK) {
-					$content_html = self::replaceExternalLinksInHTML($content_html);
-				}
-
 				$content_html = self::applyHTMLTemplate($content_html);
 			}
 
-			$signal = Plugins::fire(
-				'email.queue.insert',
-				true,
-				compact('context', 'recipient', 'sender', 'subject', 'content', 'recipient_hash', 'recipient_pgp_key', 'content_html', 'attachments')
-			);
+			$id = self::appendToQueue($context, $recipient, $subject, $content, compact('sender', 'recipient_pgp_key', 'content_html', 'attachments'));
 
-			if ($signal && $signal->isStopped()) {
-				// queue insert was done by a plugin, stop here
+			if (null === $id) {
 				continue;
-			}
-
-			unset($signal);
-
-			$db->insert('emails_queue', compact('sender', 'subject', 'context', 'recipient', 'recipient_pgp_key', 'recipient_hash', 'content', 'content_html'));
-
-			$id = $db->lastInsertId();
-
-			foreach ($attachments as $file) {
-				$db->insert('emails_queue_attachments', ['id_queue' => $id, 'path' => $file->path]);
 			}
 
 			$ids[] = $id;
 		}
 
 		// Use the last recipient content to forward to MAIL_TEST_RECIPIENTS, just change the recipient
-		if (
-			MAIL_TEST_RECIPIENTS
+		if (MAIL_TEST_RECIPIENTS
 			&& ($context === self::CONTEXT_BULK || $context === self::CONTEXT_NOTIFICATION || $context === self::CONTEXT_REMINDER)
-			&& count($ids)
-		) {
-			$recipient_pgp_key = null;
+			&& count($ids)) {
 
 			foreach (MAIL_TEST_RECIPIENTS as $recipient) {
-				$recipient_hash = Email::getHash($recipient);
-				$signal = Plugins::fire(
-					'email.queue.insert',
-					true,
-					compact('context', 'recipient', 'sender', 'subject', 'content', 'recipient_hash', 'recipient_pgp_key', 'content_html', 'attachments')
-				);
-
-				if ($signal && $signal->isStopped()) {
-					// queue insert was done by a plugin, stop here
-					continue;
-				}
-
-				unset($signal);
-
-				$db->insert('emails_queue', compact('sender', 'subject', 'context', 'recipient', 'recipient_pgp_key', 'recipient_hash', 'content', 'content_html'));
+				self::appendToQueue($context, $recipient, $subject, $content, compact('sender', 'content_html', 'attachments'));
 			}
 		}
 
@@ -329,11 +303,8 @@ class Emails
 
 		$db->commit();
 
-		$signal = Plugins::fire(
-			'email.queue.after',
-			true,
-			compact('context', 'recipients', 'sender', 'subject', 'content', 'attachments')
-		);
+		$signal = Plugins::fire('email.queue.after', true,
+			compact('context', 'recipients', 'sender', 'subject', 'content', 'attachments'));
 
 		if ($signal && $signal->isStopped()) {
 			return $ids;
@@ -351,6 +322,45 @@ class Emails
 		return $ids;
 	}
 
+	static public function appendToQueue(int $context, string $recipient, string $subject, string $content, array $options = []): ?int
+	{
+		$sender = $options['sender'] ?? null;
+		$attachments = $options['attachments'] ?? [];
+		$recipient_pgp_key = $options['recipient_pgp_key'] ?? null;
+		$content_html = $options['content_html'] ?? null;
+
+		foreach ($attachments as $i => $file) {
+			if (!is_object($file) || !($file instanceof File) || $file->context() != $file::CONTEXT_ATTACHMENTS) {
+				throw new \InvalidArgumentException(sprintf('Attachment #%d is not a valid file', $i));
+			}
+		}
+
+		// We won't try to reject invalid/optout recipients here,
+		// it's done in the queue clearing (more efficient)
+		$recipient_hash = Email::getHash($recipient);
+
+		$db = DB::getInstance();
+		$signal = Plugins::fire('email.queue.insert', true,
+			compact('context', 'recipient', 'sender', 'subject', 'content', 'recipient_hash', 'recipient_pgp_key', 'content_html', 'attachments'));
+
+		if ($signal && $signal->isStopped()) {
+			// queue insert was done by a plugin, stop here
+			return null;
+		}
+
+		unset($signal);
+
+		$db->insert('emails_queue', compact('sender', 'subject', 'context', 'recipient', 'recipient_pgp_key', 'recipient_hash', 'content', 'content_html'));
+
+		$id = $db->lastInsertId();
+
+		foreach ($attachments as $file) {
+			$db->insert('emails_queue_attachments', ['id_queue' => $id, 'path' => $file->path]);
+		}
+
+		return $id;
+	}
+
 	/**
 	 * Return an Email entity from the optout code
 	 */
@@ -363,6 +373,31 @@ class Emails
 		}
 
 		$hash = bin2hex($hash);
+
+		if (!$hash) {
+			return null;
+		}
+
+		// Make sure the address hash is signed
+		if (strlen($hash) === strlen(sha1('a')) + 10) {
+			$key = substr($hash, -10);
+			$hash = substr($hash, 0, -10);
+			$verifier = hash_hmac('md5', $hash, LOCAL_SECRET_KEY);
+			$verifier = substr($verifier, -10);
+
+			if (!hash_equals($verifier, $key)) {
+				return null;
+			}
+		}
+		// FIXME: always return NULL after 1.4.0 for non-signed hashes
+		elseif (strlen($hash) !== strlen(sha1('a'))) {
+			return null;
+		}
+		// Still allow only the hash for a while
+		elseif (date('Ymd') > '20270601') {
+			return null;
+		}
+
 		$email = EM::findOne(Email::class, 'SELECT * FROM @TABLE WHERE hash = ?;', $hash);
 
 		if (!$email && $create_if_not_found) {
@@ -457,7 +492,8 @@ class Emails
 
 			try {
 				Email::validateAddress($row->recipient, true);
-			} catch (UserException $e) {
+			}
+			catch (UserException $e) {
 				$fail = 'hard';
 				$fail_message = $e->getMessage();
 			}
@@ -483,15 +519,13 @@ class Emails
 			}
 
 			$headers = [
-				'From' => $row->sender,
-				'To' => $row->recipient,
+				'From'    => $row->sender,
+				'To'      => $row->recipient,
 				'Subject' => $row->subject,
 			];
 
-			if (
-				MAIL_TEST_RECIPIENTS
-				&& in_array($row->recipient, MAIL_TEST_RECIPIENTS, true)
-			) {
+			if (MAIL_TEST_RECIPIENTS
+				&& in_array($row->recipient, MAIL_TEST_RECIPIENTS, true)) {
 				$headers['X-Is-Recipient'] = 'Yes';
 			}
 
@@ -504,7 +538,8 @@ class Emails
 				if (!$sent) {
 					continue;
 				}
-			} catch (\Exception $e) {
+			}
+			catch (\Exception $e) {
 				// If sending fails, at least save what has been sent so far
 				// so they won't get re-sent again
 				$save_sent();
@@ -529,8 +564,7 @@ class Emails
 		$db->exec(sprintf('INSERT OR IGNORE INTO %s (hash) SELECT recipient_hash FROM emails_queue WHERE sending = 2;', Email::TABLE));
 		$sql = sprintf('UPDATE %s SET sent_count = sent_count + 1, last_sent = ?
 				WHERE hash IN (SELECT recipient_hash FROM emails_queue WHERE sending = 2);',
-			Email::TABLE
-		);
+			Email::TABLE);
 		$db->preparedQuery($sql, new \DateTime);
 		$db->exec('DELETE FROM emails_queue WHERE sending = 2;');
 		$db->commit();
@@ -606,7 +640,7 @@ class Emails
 	 */
 	static public function resetFailed(bool $force = false): void
 	{
-		$condition = $force ? '' : 'AND sending_started < datetime(\'now\', \'-3 hours\')';
+		$condition = $force ? '' : 'AND sending_started < datetime(\'now\', \'localtime\', \'-3 hours\')';
 
 		$sql = sprintf('UPDATE emails_queue SET sending = 0, sending_started = NULL
 			WHERE sending = 1 %s;', $condition);
@@ -620,7 +654,7 @@ class Emails
 	 */
 	static protected function deleteFromQueue($id)
 	{
-		return DB::getInstance()->delete('emails_queue', 'id = ?', (int) $id);
+		return DB::getInstance()->delete('emails_queue', 'id = ?', (int)$id);
 	}
 
 	static public function getRejectionStatusClause(string $prefix): string
@@ -717,7 +751,8 @@ class Emails
 
 		if (stripos($html, '</body>') !== false) {
 			$html = str_ireplace('</body>', $footer . '</body>', $html);
-		} else {
+		}
+		else {
 			$html .= $footer;
 		}
 
@@ -804,16 +839,13 @@ class Emails
 			return $signal->getOut('sent') ?? true;
 		}
 
-		if (SMTP_HOST || file_exists(ABSPATH . 'wp-content/plugins/fluent-smtp/app/Functions/helpers.php')) {
-			static $smtp = null;
-			static $count = 0;
+		$fluent_smtp_enabled = defined('ABSPATH')
+			&& file_exists(ABSPATH . 'wp-content/plugins/fluent-smtp/app/Functions/helpers.php');
 
-			// Reset connection when we reach the max number of messages
-			if (null !== $smtp && $count >= SMTP_MAX_MESSAGES_PER_SESSION) {
-				$smtp->disconnect();
-				$smtp = null;
-			}
+		static $smtp = null;
+		static $count = 0;
 
+		if (SMTP_HOST || $fluent_smtp_enabled) {
 			// Re-use SMTP connection in queues
 			if (null === $smtp) {
 				if (SMTP_HOST) {
@@ -821,61 +853,68 @@ class Emails
 					$secure = constant($const);
 
 					$smtp = new SMTP(SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASSWORD, $secure, SMTP_HELO_HOSTNAME);
-				} else if (file_exists(ABSPATH . 'wp-content/plugins/fluent-smtp/app/Functions/helpers.php')) {
+				}
+				else {
 					require_once ABSPATH . 'wp-content/plugins/fluent-smtp/app/Functions/helpers.php';
 
 					$settings = fluentMailGetSettings();
+					$smtp_settings = is_array($settings) ? array_reduce($settings['connections'] ?? [], static function ($carry, $item) {
+						$provider = $item['provider_settings'] ?? [];
+						return $carry ?? (($provider['provider'] ?? null) === 'smtp' ? $provider : null);
+					}, null) : null;
 
-					if (is_array($settings) && count($settings['connections']) > 0) {
-						$smtpSettings = array_reduce($settings['connections'], static function ($carry, $item) {
-							return $carry ?? ($item['provider_settings']['provider'] === 'smtp' ? $item['provider_settings'] : $carry);
-						}, null);
-
-						if (is_array($smtpSettings)) {
-							$smtp = new SMTP(
-								$smtpSettings['host'],
-								$smtpSettings['port'],
-								$smtpSettings['username'],
-								$smtpSettings['password'],
-								$smtpSettings['encryption'],
-								$smtpSettings['host']
-							);
-						}
+					if (is_array($smtp_settings)) {
+						$smtp = new SMTP(
+							$smtp_settings['host'],
+							$smtp_settings['port'],
+							$smtp_settings['username'],
+							$smtp_settings['password'],
+							$smtp_settings['encryption'],
+							$smtp_settings['host']
+						);
 					}
 				}
-			}
 
-			if ($smtp) {
-				try {
-					$return = $smtp->send($message);
-					$count++;
-				} catch (SMTP_Exception $e) {
-					// Handle invalid recipients addresses
-					if ($r = $e->getRecipient()) {
-						if ($e->getCode() >= 500) {
-							self::handleManualBounce($r, 'hard', $e->getMessage());
-							// Don't retry delivering this email
-							return true;
-						} elseif ($e->getCode() === SMTP::GREYLISTING_CODE) {
-							// Resend later (FIXME: only retry for X times)
-							return false;
-						} elseif ($e->getCode() >= 400) {
-							self::handleManualBounce($r, 'soft', $e->getMessage());
-							return true;
-						}
+				if ($smtp) {
+					$smtp->setMaxMessagesPerSession(SMTP_MAX_MESSAGES_PER_SESSION);
+					$smtp->setMaxSessionTime(60);
+				}
+			}
+		}
+
+		if ($smtp) {
+			try {
+				$return = $smtp->send($message);
+				// TODO: store return message from SMTP server
+				$count++;
+			}
+			catch (SMTP_Exception $e) {
+				// Handle invalid recipients addresses
+				if ($r = $e->getRecipient()) {
+					if ($e->getCode() >= 500) {
+						self::handleManualBounce($r, 'hard', $e->getMessage());
+						// Don't retry delivering this email
+						return true;
 					}
-
-					throw $e;
+					elseif ($e->getCode() === SMTP::GREYLISTING_CODE) {
+						// Resend later (FIXME: only retry for X times)
+						return false;
+					}
+					elseif ($e->getCode() >= 400) {
+						self::handleManualBounce($r, 'soft', $e->getMessage());
+						return true;
+					}
 				}
 
-				if (!$in_queue) {
-					$smtp->disconnect();
-					$smtp = null;
-				}
-			} else {
-				$message->send();
+				throw $e;
 			}
-		} else {
+
+			if (!$in_queue) {
+				$smtp->disconnect();
+				$smtp = null;
+			}
+		}
+		else {
 			$message->send();
 		}
 
@@ -908,18 +947,20 @@ class Emails
 		if ($return['type'] === 'autoreply') {
 			// Ignore auto-responders
 			return $return;
-		} elseif (
-			$return['type'] === 'genuine'
-			|| $return['type'] === 'captcha'
-		) {
+		}
+		elseif ($return['type'] === 'genuine'
+			|| $return['type'] === 'captcha') {
 			// Forward emails that are not automatic to the organization email
 			$config = Config::getInstance();
 
 			$new = new Mail_Message;
 			$new->setHeaders([
-				'To' => $config->org_email,
+				'To'      => $config->org_email,
 				'Subject' => 'Fw: ' . $message->getHeader('Subject'),
-				'From' => self::getFromHeader(),
+				'From'    => self::getFromHeader(),
+				'auto-submitted' => 'yes',
+				'X-Autoreply'    => 'yes',
+				'X-Autorespons'  => 'yes',
 			]);
 
 			$new->setBody('Veuillez trouver ci-joint un message reçu à l\'attention de votre association.');
@@ -928,9 +969,11 @@ class Emails
 
 			self::sendMessage(self::CONTEXT_SYSTEM, $new);
 			return $return;
-		} elseif ($return['type'] === 'permanent') {
+		}
+		elseif ($return['type']=== 'permanent') {
 			$return['type'] = 'hard';
-		} elseif ($return['type'] === 'temporary') {
+		}
+		elseif ($return['type']=== 'temporary') {
 			$return['type'] = 'soft';
 		}
 
@@ -939,7 +982,23 @@ class Emails
 
 	static public function handleManualBounce(string $raw_address, string $type, ?string $message): ?array
 	{
-		$address = self::getOrCreateEmail($raw_address);
+		try {
+			$address = self::getOrCreateEmail($raw_address);
+		}
+		catch (\InvalidArgumentException $e) {
+			// In case raw_address is "Undisclosed Recipients <X>" or similar
+			// try to find address from unsubscribe link
+			if (preg_match('/un=([a-z0-9A-Z_-]+)/', $message, $match)) {
+				$address = self::getEmailFromQueryStringValue($match[1]);
+
+				if (!$address) {
+					return null;
+				}
+			}
+			else {
+				return null;
+			}
+		}
 
 		$address->hasBounced($type, $message);
 		Plugins::fire('email.bounce.save.before', false, compact('address', 'raw_address', 'type', 'message'));
@@ -964,98 +1023,5 @@ class Emails
 		$name = str_replace(',', '', $name); // Remove commas
 
 		return sprintf('"%s" <%s>', $name, $email);
-	}
-
-	/**
-	 * Redirect to external resource
-	 * @return exit|null|string Will return a string if the signed link has expired but is still valid
-	 */
-	static public function redirectURL(string $str): ?string
-	{
-		$params = explode(':', $str, 3);
-
-		if (count($params) !== 3) {
-			return null;
-		}
-
-		if (!ctype_digit($params[1])) {
-			return null;
-		}
-
-		if (strlen($params[0]) !== 40) {
-			return null;
-		}
-
-		$hash = hash_hmac('sha1', $params[1] . $params[2], SECRET_KEY);
-
-		$url = 'https://' . $params[2];
-
-		if ($hash !== $params[0]) {
-			return null;
-		}
-
-		// If the link has expired, the user should be prompted to redirect
-		if ($params[1] < time()) {
-			return $url;
-		}
-
-		Utils::redirect($url);
-		return null;
-	}
-
-	/**
-	 * Sign (HMAC) external links in mailing body,
-	 * to make sure that we are using the same URL everywhere
-	 * and limit the number of external domains used.
-	 */
-	static public function encodeURL(string $url): string
-	{
-		$parts = parse_url($url);
-
-		if (
-			empty($parts['scheme'])
-			|| ($parts['scheme'] !== 'http' && $parts['scheme'] !== 'https')
-		) {
-			return $url;
-		}
-
-		// Don't do redirects for URLs from the same domain name
-		if (Utils::isLocalURL($url)) {
-			return $url;
-		}
-
-		$url = preg_replace('!^https?://!', '', $url);
-		$expiry = time() + 3600 * 24 * 365;
-		$hash = hash_hmac('sha1', $expiry . $url, SECRET_KEY);
-
-		$param = sprintf('%s:%s:%s', $hash, $expiry, $url);
-		return WWW_URL . '?rd=' . rawurlencode($param);
-	}
-
-	static public function replaceExternalLinksInHTML(string $html): string
-	{
-		// Replace external links with redirect URL
-		// But don't trigger phishing detection for external links
-		// eg. <a href="https://example.org/">https://example.org/</a>
-		// shouldn't be changed to
-		// <a href="https://paheko.example.org/?rd=example.org">https://example.org/</a>
-		// so we are replacing the text of the link as well
-		$html = preg_replace_callback('!(<a[^>]*href=")([^"]*)("[^>]*>)(.*)</a>!U', function ($match) {
-			$text = $match[4];
-
-			$url = self::encodeURL($match[2]);
-
-			// Only replace content if URL is external
-			if (
-				$match[2] === $match[4]
-				&& $match[2] !== $url
-			) {
-				$text = '[cliquer ici]';
-			}
-
-			return $match[1] . $url . $match[3] . $text . '</a>';
-		}, $html);
-
-		return $html;
 	}
 }

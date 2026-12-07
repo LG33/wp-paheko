@@ -44,11 +44,9 @@ class Reminder extends Entity
 		return EntityManager::findOneById(Service::class, $this->id_service);
 	}
 
-	public function importForm(?array $source = null)
+	public function importForm(?array $source = null): void
 	{
-		if (null === $source) {
-			$source = $_POST;
-		}
+		$source ??= $_POST;
 
 
 		if (isset($source['delay_type'])) {

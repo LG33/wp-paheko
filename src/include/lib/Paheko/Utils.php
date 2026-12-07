@@ -2,16 +2,16 @@
 
 namespace Paheko;
 
-use KD2\ErrorManager;
 use KD2\Form;
-use KD2\HTTP;
+use KD2\HTTP\URL;
 use KD2\Security;
 use KD2\SMTP;
 use KD2\Translate;
 use KD2\DB\Date;
 use KD2\DB\DB_Exception;
+use KD2\Office\Money;
+use KD2\Security\IPCrypt;
 
-use Paheko\Users\Session;
 use Paheko\ValidationException;
 
 class Utils
@@ -91,6 +91,10 @@ class Utils
 		'reply-all'       => '⬹',
 		'forward'         => '↣',
 		'filter'          => '⧩',
+		'dots'            => '…',
+		'next'            => '⏭',
+		'prev'            => '⏮',
+		'dots-vertical'   => '⋮',
 	];
 
 	const FRENCH_DATE_NAMES = [
@@ -228,8 +232,12 @@ class Utils
 			}
 		}
 		elseif ($b === '-') {
+			// YYYY-MM-DDTHH:MM:SS
+			if ($l === 19 && false !== strpos($value, 'T')) {
+				$format = '!Y-m-d\TH:i:s';
+			}
 			// YYYY-MM-DD HH:MM:SS
-			if ($l === 19) {
+			elseif ($l === 19) {
 				$format = '!Y-m-d H:i:s';
 			}
 			// YYYY-MM-DDTHH:MM
@@ -361,67 +369,12 @@ class Utils
 
 	static public function moneyToInteger($value, bool $throw_on_invalid = true): ?int
 	{
-		if (null === $value || trim($value) === '') {
-			return 0;
+		$value = Money::fromUserEntry($value, 2);
+
+		if ($value === null && $throw_on_invalid) {
+			throw new \InvalidArgumentException(sprintf('Le montant est invalide : %s. Exemple de format accepté : 142,02', $value));
 		}
 
-		// Remove whitespace characters
-		$value = preg_replace('/\h/u', '', $value);
-
-		// Remove plus sign
-		if (substr($value, 0, 1) === '+') {
-			$value = substr($value, 1);
-		}
-
-		// Replace international decimal notation: ,12 ; 123,45 ; 1.043,12
-		if (substr($value, 0, 1) === ','
-			|| strpos($value, ',') > strpos($value, '.')) {
-			$value = strtr($value, ['.' => '', ',' => '.']);
-		}
-
-		// Remove US thousands separator
-		$value = str_replace(',', '', $value);
-
-		if (substr($value, 0, 1) === '-') {
-			$sign = -1;
-			$value = substr($value, 1);
-		}
-		else {
-			$sign = 1;
-		}
-
-		$value = preg_replace('/[^\d.]/', '', $value);
-
-		$parts = explode('.', $value);
-
-		if (count($parts) > 2
-			|| !count($parts)
-			|| !(empty($parts[0]) || ctype_digit($parts[0]))
-			|| !(empty($parts[1]) || ctype_digit($parts[1]))) {
-			if ($throw_on_invalid) {
-				throw new \InvalidArgumentException(sprintf('Le montant est invalide : %s. Exemple de format accepté : 142,02', $value));
-			}
-
-			return null;
-		}
-
-		$cents = $parts[1] ?? '00';
-
-		// pad cents with zeros
-		if (strlen($cents) === 1) {
-			$cents .= '0';
-		}
-
-		$more = (int) substr($cents, 2, 1);
-		$cents = (int) substr($cents, 0, 2);
-
-		// Round if cent of a cent, eg. 1,505 -> 1,51 / 1,504 -> 1,50
-		if ($more >= 5) {
-			$cents++;
-		}
-
-		$value = $parts[0] . str_pad((string)$cents, 2, '0', STR_PAD_LEFT);
-		$value = $sign * (int) $value;
 		return $value;
 	}
 
@@ -460,6 +413,31 @@ class Utils
 
 		if ($append_unit) {
 			$out .= ' kg';
+		}
+
+		return $out;
+	}
+
+	static public function format_unit($number, string $unit, bool $empty_is_zero = false, bool $append_unit = false): string
+	{
+		if (empty($number) || $number < 0) {
+			return $empty_is_zero ? '0' : '';
+		}
+
+		$n = strtok((string)(float)$number, '.');
+		$decimals = strtok('');
+
+		if ((int)$decimals > 0) {
+			$decimals = ',' . $decimals;
+		}
+		else {
+			$decimals = '';
+		}
+
+		$out = $n . $decimals;
+
+		if ($append_unit) {
+			$out .= ' ' . $unit;
 		}
 
 		return $out;
@@ -599,7 +577,7 @@ class Utils
 
 	static public function getModifiedURL(string $new)
 	{
-		return HTTP::mergeURLs(self::getSelfURI(), $new);
+		return URL::merge(self::getSelfURI(), $new);
 	}
 
 	static public function getTrustedURL(?string $url): ?string
@@ -749,12 +727,6 @@ class Utils
 		$destination ??= '';
 		$destination = self::getLocalURL($destination);
 
-		if (str_contains($destination, '/login.php')) {
-			$from = Utils::getRequestURI();
-			if (str_contains($from, '/logout.php')) $from = '/admin';
-			$destination = '/wp-login.php?redirect_to=' . $from;
-		}
-
 		if (isset($_GET['_dialog'])) {
 			$destination .= (strpos($destination, '?') === false ? '?' : '&') . '_dialog';
 
@@ -805,13 +777,66 @@ class Utils
 		return '';
 	}
 
-	static public function getCountryList()
+	static public function getEncryptedIP(?string $ip = null, bool $with_prefix = true): string
 	{
-		return Translate::getCountriesList('fr');
+		$ip ??= self::getIP();
+
+		if ($ip === '') {
+			return $ip;
+		}
+
+		if (!IPCrypt::isSupported()) {
+			return $ip;
+		}
+
+		// Already encrypted?
+		if (substr($ip, 0, strlen('ipcrypt:')) === 'ipcrypt:') {
+			return $ip;
+		}
+
+		return ($with_prefix ? 'ipcrypt:' : '')
+			. IPCrypt::encrypt($ip, self::getIPEncryptionKey());
 	}
 
-	static public function getCountryName(string $code): ?string
+	static public function decryptIP(string $ip): string
 	{
+		if (!IPCrypt::isSupported()) {
+			throw new \LogicException('Cannot decrypt IP: openssl extension is not available');
+		}
+
+		$ip = preg_replace('/^ipcrypt:/', '', $ip);
+
+		return IPCrypt::decrypt($ip, self::getIPEncryptionKey());
+	}
+
+	static protected function getIPEncryptionKey(): string
+	{
+		$key = LOCAL_SECRET_KEY;
+
+		if (!ctype_xdigit($key)
+			|| strlen($key) < 32) {
+			$key = sha1($key);
+		}
+
+		$key = substr($key, 0, 32);
+		$key = hex2bin($key);
+		return $key;
+	}
+
+	static public function getCountryList()
+	{
+		$list = Translate::getCountriesList('fr');
+		$collator = new \Collator('fr_FR');
+		$collator->asort($list);
+		return $list;
+	}
+
+	static public function getCountryName(?string $code): ?string
+	{
+		if (null === $code) {
+			return null;
+		}
+
 		$code = strtoupper($code);
 		$list = self::getCountryList();
 		return $list[$code] ?? null;
@@ -952,73 +977,88 @@ class Utils
 		return sprintf('%s/include/data/locales/%s/random.txt', ROOT, $lang);
 	}
 
-	/**
-	 * Validate URL, allowing IDN domain names
-	 */
-	static public function validateURL(string $url): bool
-	{
-		$url = parse_url($url);
-
-		if (empty($url['host']) || empty($url['scheme'])) {
-			return false;
-		}
-
-		$url['host'] = idn_to_ascii($url['host']);
-		$n = $url['scheme'] . '://' . $url['host'];
-
-		if (!empty($url['port'])
-			&& !($url['port'] == 80 && $url['scheme'] === 'http')
-			&& !($url['port'] == 443 && $url['scheme'] === 'https')) {
-			$n .= ':' . $url['port'];
-		}
-
-		$n .= $url['path'] ?? '/';
-
-		if (!empty($url['query'])) {
-			$n .= '?' . $url['query'];
-		}
-
-		return filter_var($n, FILTER_VALIDATE_URL) !== false;
-	}
-
 	static public function normalizePhoneNumber(string $n): string
 	{
-		return preg_replace('![^\d\+\(\)p#,;-]!', '', trim($n));
-	}
+		$n = preg_replace('![^\d\+\(\)p#,;-]!', '', trim($n));
 
-	static public function normalizeSIRET(string $n): string
-	{
-		$n = trim($n);
-		$n = str_replace(' ', '', $n);
+		if (substr($n, 0, 2) === '00') {
+			$n = '+' . substr($n, 2);
+		}
+
 		return $n;
 	}
 
-	static public function checkSIRET(string $n): bool
+	static public function normalizeBusinessNumber(string $country, string $value): string
 	{
-		$n = self::normalizeSIRET($n);
+		$value = trim($value);
 
-		if (strlen($n) !== 14) {
-			return false;
+		// Remove ^BE for Belgium, ^CHE- and any other characters, spaces etc.
+		// don't do it for other countries, I don't know how they work
+		if (in_array($country, ['FR', 'BE', 'CH'])) {
+			$value = preg_replace('/[^0-9]+/', '', $value);
 		}
 
-		if (!ctype_digit($n)) {
-			return false;
-		}
+		return $value;
+	}
 
-		$sum = 0;
-
-		for ($i = 0; $i < 14; ++$i) {
-			if ($i % 2 === 0) {
-				$tmp = ((int) $n[$i]) * 2;
-				$tmp = $tmp > 9 ? $tmp - 9 : $tmp;
-			} else {
-				$tmp = $n[$i];
+	static public function verifyBusinessNumber(string $country, string $value): bool
+	{
+		if ($country === 'FR') {
+			// SIREN or SIRET
+			if (!in_array(strlen($value), [9, 14], true)) {
+				return false;
 			}
 
-			$sum += $tmp;
+			if (!ctype_digit($value)) {
+				return false;
+			}
+
+			// Test SIREN numbers for SuperPDP
+			if ($value === '000000001'
+				|| $value === '000000002'
+				|| $value === '00000000100001'
+				|| $value === '00000000200001') {
+				return true;
+			}
+
+			$sum = 0;
+			$value = strrev($value);
+			$parity = 1;
+			$digits = str_split($value, 1);
+
+			foreach ($digits as $pos => $digit) {
+				$digit = (int) $digit;
+
+				if ($pos % 2 === $parity) {
+					$digit *= 2;
+
+					if ($digit > 9) {
+						$digit -= 9;
+					}
+				}
+
+				$sum += $digit;
+			}
+
+			return ($sum % 10) === 0;
+		}
+		elseif ($country === 'BE') {
+			$base = intval(substr($value, 0, 8));
+			$key  = intval(substr($value, -2));
+
+			$expected = 97 - ($base % 97);
+
+			if ($expected === 0) {
+				$expected = 97;
+			}
+
+			return $key === $expected;
+		}
+		elseif ($country === 'CH') {
+			return strlen($value) === 9;
 		}
 
-		return !($sum % 10 !== 0);
+		return true;
 	}
 
 	static public function write_ini_string($in)
@@ -1255,7 +1295,7 @@ class Utils
 	{
 		$out = [];
 
-		if (!$array) {
+		if (null === $array || 0 === count($array)) {
 			return $out;
 		}
 
@@ -1356,51 +1396,51 @@ class Utils
 		return array($h * 360, $s, $l);
 	}
 
-    static public function hsl2rgb (int $h, int $s, int $l): string
-    {
-        $h /= 60;
-        if ($h < 0) $h = 6 - fmod(-$h, 6);
-        $h = fmod($h, 6);
+	static public function hsl2rgb (int $h, int $s, int $l): string
+	{
+		$h /= 60;
+		if ($h < 0) $h = 6 - fmod(-$h, 6);
+		$h = fmod($h, 6);
 
-        $s = max(0, min(1, $s / 100));
-        $l = max(0, min(1, $l / 100));
+		$s = max(0, min(1, $s / 100));
+		$l = max(0, min(1, $l / 100));
 
-        $c = (1 - abs((2 * $l) - 1)) * $s;
-        $x = $c * (1 - abs(fmod($h, 2) - 1));
+		$c = (1 - abs((2 * $l) - 1)) * $s;
+		$x = $c * (1 - abs(fmod($h, 2) - 1));
 
-        if ($h < 1) {
-            $r = $c;
-            $g = $x;
-            $b = 0;
-        } elseif ($h < 2) {
-            $r = $x;
-            $g = $c;
-            $b = 0;
-        } elseif ($h < 3) {
-            $r = 0;
-            $g = $c;
-            $b = $x;
-        } elseif ($h < 4) {
-            $r = 0;
-            $g = $x;
-            $b = $c;
-        } elseif ($h < 5) {
-            $r = $x;
-            $g = 0;
-            $b = $c;
-        } else {
-            $r = $c;
-            $g = 0;
-            $b = $x;
-        }
+		if ($h < 1) {
+			$r = $c;
+			$g = $x;
+			$b = 0;
+		} elseif ($h < 2) {
+			$r = $x;
+			$g = $c;
+			$b = 0;
+		} elseif ($h < 3) {
+			$r = 0;
+			$g = $c;
+			$b = $x;
+		} elseif ($h < 4) {
+			$r = 0;
+			$g = $x;
+			$b = $c;
+		} elseif ($h < 5) {
+			$r = $x;
+			$g = 0;
+			$b = $c;
+		} else {
+			$r = $c;
+			$g = 0;
+			$b = $x;
+		}
 
-        $m = $l - $c / 2;
-        $r = round(($r + $m) * 255);
-        $g = round(($g + $m) * 255);
-        $b = round(($b + $m) * 255);
+		$m = $l - $c / 2;
+		$r = round(($r + $m) * 255);
+		$g = round(($g + $m) * 255);
+		$b = round(($b + $m) * 255);
 
-        return '#' . dechex($r) . dechex($g) . dechex($b);
-    }
+		return '#' . dechex($r) . dechex($g) . dechex($b);
+	}
 
 	static public function HTTPCache(?string $hash, ?int $last_change, int $max_age = 3600, bool $immutable = false): bool
 	{
@@ -1594,458 +1634,6 @@ class Utils
 		return $array;
 	}
 
-	static public function appendCookieToURLs(string $str): string
-	{
-		$cookie = Session::getCookie();
-		$secret = Session::getCookieSecret();
-
-		if (!$cookie) {
-			return $str;
-		}
-
-		// Append session cookie to URLs, so that <img> tags and others work
-		$r = preg_quote(WWW_URL, '!');
-		$r = '!(?<=["\'])((?:/|' . $r . ').*?)(?=["\'])!';
-		$str = preg_replace_callback($r, function ($match) use ($cookie, $secret): string {
-			if (false !== strpos($match[1], '?')) {
-				$separator = '&amp;';
-			}
-			else {
-				$separator = '?';
-			}
-
-			if (substr($match[1], 0, 1) === '/') {
-				$url = BASE_URL . ltrim($match[1], '/');
-			}
-			else {
-				$url = $match[1];
-			}
-
-			return $url . $separator . $cookie . htmlspecialchars($secret);
-		}, $str);
-
-		return $str;
-	}
-
-	/**
-	 * Escape a command-line argument, because escapeshellarg is stripping UTF-8 characters (d'oh)
-	 * @see https://markushedlund.com/dev/php-escapeshellarg-with-unicodeutf-8-support/
-	 */
-	static public function escapeshellarg(string $arg): string
-	{
-		if (PHP_OS_FAMILY === 'Windows') {
-			return '"' . str_replace(array('"', '%'), array('', ''), $arg) . '"';
-		}
-		else {
-			return "'" . str_replace("'", "'\\''", $arg) . "'";
-		}
-	}
-
-	/**
-	 * Execute a system command with a timeout, just returning a string from stdout
-	 */
-	static public function quick_exec(string $cmd, int $timeout = 20, ?int &$code = null): string
-	{
-		$output = '';
-		$code = self::exec($cmd, $timeout, null, function($data) use (&$output) { $output .= $data; });
-		return $output;
-	}
-
-	/**
-	 * Execute a system command with a timeout, handling STDIN, STDOUT and STDERR with callbacks (asynchronous)
-	 *
-	 * @var string $cmd Command to run
-	 * @var integer $timeout Timeout after which the command should be killed (in seconds)
-	 * @var string|null|callable $stdin If this is a callback function, then it will be called until it returns NULL,
-	 * and its return will be sent to STDIN. If this is a string, it will be sent as STDIN. If NULL, no STDIN will be sent.
-	 * @var null|callable $stdout STDOUT callback, receiving output string as first parameter.
-	 * @var null|callable $stdout STDERR callback, receiving error string as first parameter.
-	 * @return int Command status code
-	 *
-	 * @see https://blog.dubbelboer.com/2012/08/24/execute-with-timeout.html
-	 */
-	static public function exec(string $cmd, int $timeout, $stdin, ?callable $stdout, ?callable $stderr = null): int
-	{
-		if (!function_exists('proc_open') || !function_exists('proc_terminate')
-			|| preg_match('/proc_(?:open|terminate|get_status|close)/', ini_get('disable_functions'))) {
-			throw new \RuntimeException('Execution of system commands is disabled.');
-		}
-
-		$descriptorspec = [
-			0 => ["pipe", "r"], // stdin is a pipe that the child will read from
-			1 => ["pipe", "w"], // stdout is a pipe that the child will write to
-			2 => ['pipe', 'w'], // stderr
-		];
-
-		// Use Bubblewrap to jail running apps
-		// https://jvns.ca/blog/2022/06/28/some-notes-on-bubblewrap/
-		// In some distant future, using nsjail might be better (more options: timeout, network),
-		// but it's not in Debian yet, see https://bugs.debian.org/964199
-		if (EXECUTION_JAIL === 'bubblewrap') {
-			$args = [
-				'--clearenv',
-				'--new-session',
-				'--die-with-parent',
-				'--unshare-all',
-				'--hostname local',
-				// Bind directories
-				'--ro-bind /bin /bin',
-				'--ro-bind /usr /usr',
-				'--ro-bind /lib /lib',
-				'--ro-bind /lib64 /lib64',
-				'--ro-bind /etc/alternatives /etc/alternatives', // Required for java
-				'--bind /tmp /tmp', // Required for chromium + for reading uploaded files
-				'--proc /proc',
-				'--dev /dev',
-				// Only allow to write to cache, commands should be
-				sprintf('--bind %s %1$s', escapeshellarg(CACHE_ROOT)),
-				sprintf('--ro-bind %s %1$s', escapeshellarg(SHARED_CACHE_ROOT)),
-				sprintf('--chdir %s', escapeshellarg(CACHE_ROOT)),
-			];
-
-			// Allow access to locally stored files, but read-only
-			if (FILE_STORAGE_BACKEND === 'FileSystem') {
-				$args[] = sprintf('--ro-bind %s %1$s', escapeshellarg(FILE_STORAGE_CONFIG));
-			}
-
-			// Only allow network access when required (PDF processors)
-			// TODO: restrict network access to some vhosts, see https://jvns.ca/blog/2022/06/28/some-notes-on-bubblewrap/
-			if (preg_match('/^(prince|chromium|weasyprint)\s+/', $cmd)) {
-				$args[] = '--share-net';
-			}
-
-			if (strpos($cmd, 'chromium ') === 0) {
-				$args[] = '--ro-bind /etc/chromium.d /etc/chromium.d';
-			}
-
-			$cmd = sprintf('bwrap %s %s', implode(' ', $args), $cmd);
-		}
-
-		$process = proc_open($cmd, $descriptorspec, $pipes);
-
-		if (!is_resource($process)) {
-			throw new \RuntimeException('Cannot execute command: ' . $cmd);
-		}
-
-		// $pipes now looks like this:
-		// 0 => writeable handle connected to child stdin
-		// 1 => readable handle connected to child stdout
-
-		// Set to non-blocking
-		stream_set_blocking($pipes[0], false);
-		stream_set_blocking($pipes[1], false);
-		stream_set_blocking($pipes[2], false);
-
-		$timeout_ms = $timeout * 1000000; // in microseconds
-
-		$code = 0;
-		$stdin_buffer = null;
-		$status = null;
-
-		// Nothing for STDIN, close the pipe
-		if (null === $stdin) {
-			fclose($pipes[0]);
-			$pipes[0] = null;
-		}
-
-		while (!$timeout || $timeout_ms > 0) {
-			$start = microtime(true);
-
-			// Wait until we can read or write, or until the timer expires
-			$read  = [$pipes[1]];
-			$write = $pipes[0] !== null ? [$pipes[0]] : null;
-			$other = null;
-
-			if (null !== $stderr) {
-				$read[] = $pipes[2];
-			}
-
-			// Wait every 0.5 seconds
-			if (!stream_select($read, $write, $other, 0, 500000)) {
-				continue;
-			}
-
-			// Write to STDIN
-			if ($write && count($write)) {
-				if (null === $stdin_buffer) {
-					if (is_callable($stdin)) {
-						$stdin_buffer = $stdin();
-					}
-					elseif (null === $stdin) {
-						throw new \LogicException('STDIN string has been sent');
-					}
-					else {
-						$stdin_buffer = $stdin;
-						$stdin = null;
-					}
-				}
-
-				// Close pipe if STDIN function returned NULL,
-				// or if STDIN string has been written
-				$close = $stdin_buffer === null;
-
-				// Progressively write to STDIN, until input is empty
-				if (null !== $stdin_buffer) {
-					$written = fwrite($pipes[0], $stdin_buffer);
-
-					if ($written !== strlen($stdin_buffer)) {
-						$stdin_buffer = substr($stdin_buffer, $written);
-					}
-					else {
-						$close = true;
-					}
-				}
-
-				if ($close) {
-					fclose($pipes[0]);
-					$pipes[0] = null;
-					$stdin_buffer = null;
-				}
-			}
-
-			// Get the status of the process.
-			// Do this before we read from the stream,
-			// this way we can't lose the last bit of output if the process dies between these functions.
-			$status = proc_get_status($process);
-
-			// We must get the exit code when it is sent, or we won't be able to get it later
-			if ($status['exitcode'] > -1) {
-				$code = $status['exitcode'];
-			}
-
-			// Read the contents from the buffer.
-			// This function will always return immediately as the stream is non-blocking.
-			if (in_array($pipes[1], $read, true)) {
-				$value = stream_get_contents($pipes[1]);
-
-				if (null !== $stdout) {
-					$stdout($value);
-				}
-			}
-
-			if (in_array($pipes[2], $read, true)) {
-				$value = stream_get_contents($pipes[2]);
-
-				if (null !== $stderr) {
-					$stderr($value);
-				}
-			}
-
-			if (!$status['running']) {
-				// Break from this loop if the process exited before the timeout.
-				break;
-			}
-
-			// Subtract the number of microseconds that we waited.
-			$timeout_ms -= (microtime(true) - $start) * 1000000;
-		}
-
-		fclose($pipes[1]);
-		fclose($pipes[2]);
-
-		if ($status['running']) {
-			proc_terminate($process, 9);
-			throw new \OverflowException(sprintf("Command killed after taking more than %d seconds: \n%s", $timeout, $cmd));
-		}
-
-		proc_close($process);
-
-		return $code;
-	}
-
-	static public function canDoPDF(): bool
-	{
-		return PDF_COMMAND || Plugins::hasSignal('pdf.create');
-	}
-
-	static protected function getPrinceCommand(): string
-	{
-		$org_name = Config::getInstance()->org_name;
-		return sprintf('prince --no-local-files --http-timeout=3 --pdf-profile="PDF/A-3b" --pdf-author=%s', Utils::escapeshellarg($org_name));
-	}
-
-	static public function getPDFCommand(): ?string
-	{
-		$cmd = PDF_COMMAND;
-
-		if ($cmd === 'auto') {
-			// Try to find a local executable
-			$list = ['prince', 'chromium', 'wkhtmltopdf', 'weasyprint'];
-			$cmd = null;
-
-			foreach ($list as $program) {
-				if (self::quick_exec('which ' . $program, 1)) {
-					$cmd = $program;
-					break;
-				}
-			}
-
-			// We still haven't found anything
-			if (!$cmd) {
-				return null;
-			}
-		}
-
-		return $cmd;
-	}
-
-	/**
-	 * Filter HTML code for use with PDF transformation software
-	 */
-	static public function filterHTMLForPDF(string $str): string
-	{
-		// Make sure no external request is allowed
-		// (Just in case the PDF program doesn't have an allow-list for remote hosts)
-		$str = preg_replace_callback('/<[^>]+(?:src)\s*=\s*(".*?"|\'.*?\'|[^\s]+)[^>]*>/', function (array $match): string {
-			$url = trim(trim($match[1], '"\''));
-
-			if (false !== strpos($url, 'file:')
-				|| !self::isLocalURL($url)) {
-				ErrorManager::reportExceptionSilent(new \LogicException('XSS attempt in HTML used in PDF: ' . $match[0]));
-				return '<!-- Disabled external request -->';
-			}
-
-			return $match[0];
-		}, $str);
-
-		$str = self::appendCookieToURLs($str);
-		$str = preg_replace('!(<html.*?)class="!s', '$1class="pdf ', $str);
-
-		return $str;
-	}
-
-	/**
-	 * Displays a PDF from a string, only works when PDF_COMMAND constant is set to "prince"
-	 * @param  string $str HTML string
-	 * @return void
-	 */
-	static public function streamPDF(string $str): void
-	{
-		if (!PDF_COMMAND) {
-			throw new \LogicException('PDF generation is disabled');
-		}
-
-		$str = self::filterHTMLForPDF($str);
-
-		// If there is no program found, try to see if there's a plugin
-		if (PDF_COMMAND === 'auto'
-			&& Plugins::hasSignal('pdf.stream')) {
-			$in = ['string' => $str];
-
-			$signal = Plugins::fire('pdf.stream', true, $in);
-
-			if ($signal && $signal->isStopped()) {
-				return;
-			}
-
-			unset($signal, $in);
-		}
-
-		$cmd = self::getPDFCommand();
-
-		// Only Prince can handle using STDIN and STDOUT and stream PDF
-		// If the program is not Prince, store PDF in temporary file
-		if ($cmd !== 'prince') {
-			$file = self::filePDF($str, false);
-			readfile($file);
-			unlink($file);
-			return;
-		}
-
-		// 3 seconds is plenty enough to fetch resources, right?
-		$cmd = self::getPrinceCommand() . ' -o - -';
-
-		// Prince is fast, right? Fingers crossed
-		self::exec($cmd, 10, $str, fn ($data) => print($data));
-
-		if (PDF_USAGE_LOG) {
-			file_put_contents(PDF_USAGE_LOG, date("Y-m-d H:i:s\n"), FILE_APPEND);
-		}
-	}
-
-	/**
-	 * Creates a PDF file from a HTML string
-	 * @param  string $str HTML string
-	 * @param  bool $filter_html TRUE to filter the HTML input
-	 * @return string File path of the PDF file (temporary), you must delete or move it
-	 */
-	static public function filePDF(string $str, bool $filter_html = true): ?string
-	{
-		if (!PDF_COMMAND) {
-			throw new \LogicException('PDF generation is disabled');
-		}
-
-		$source = sprintf('%s/print-%s.html', CACHE_ROOT, md5(random_bytes(16)));
-		$target = str_replace('.html', '.pdf', $source);
-
-		if ($filter_html) {
-			$str = self::filterHTMLForPDF($str);
-		}
-
-		Utils::safe_mkdir(CACHE_ROOT, null, true);
-		file_put_contents($source, $str);
-
-		// Try to see if there's a plugin first, if PDF_COMMAND is auto
-		if (PDF_COMMAND === 'auto'
-			&& Plugins::hasSignal('pdf.create')) {
-			$in = ['source' => $source, 'target' => $target];
-
-			$signal = Plugins::fire('pdf.create', true, $in);
-
-			if ($signal && $signal->isStopped()) {
-				Utils::safe_unlink($source);
-				return $target;
-			}
-
-			unset($in, $signal);
-		}
-
-		$cmd = self::getPDFCommand();
-
-		if (!$cmd) {
-			throw new \LogicException('Aucun programme de création de PDF trouvé, merci d\'en installer un : https://fossil.kd2.org/paheko/wiki?name=Configuration');
-		}
-
-		$timeout = 25;
-
-		if ($cmd === 'prince') {
-			$timeout = 10;
-			$cmd = self::getPrinceCommand() . ' -o %2$s %1$s';
-		}
-		elseif ($cmd === 'chromium') {
-			$cmd = 'chromium --headless --timeout=5000 --disable-gpu --run-all-compositor-stages-before-draw --no-pdf-header-footer --print-to-pdf-no-header --print-to-pdf=%2$s %1$s';
-		}
-		elseif ($cmd === 'wkhtmltopdf') {
-			$cmd = 'wkhtmltopdf -q --print-media-type --enable-local-file-access --disable-smart-shrinking --encoding "UTF-8" %s %s';
-		}
-		elseif ($cmd === 'weasyprint') {
-			$timeout = 60;
-			$cmd = 'weasyprint %1$s %2$s';
-		}
-
-		$cmd = sprintf($cmd, self::escapeshellarg($source), self::escapeshellarg($target));
-		$cmd .= ' 2>&1';
-
-		$output = '';
-
-		try {
-			$output = self::quick_exec($cmd, $timeout);
-		}
-		finally {
-			Utils::safe_unlink($source);
-		}
-
-		if (!file_exists($target)) {
-			throw new \RuntimeException('PDF command failed: ' . $output);
-		}
-
-		if (PDF_USAGE_LOG) {
-			file_put_contents(PDF_USAGE_LOG, date("Y-m-d H:i:s\n"), FILE_APPEND);
-		}
-
-		return $target;
-	}
-
 	/**
 	 * Integer to letters: A-Z, AA-ZZ, AAA-ZZZ, etc.
 	 * @see https://www.php.net/manual/fr/function.base-convert.php#94874
@@ -2079,9 +1667,16 @@ class Utils
 
 	static public function random_string(int $length): string
 	{
-		$bytes = ceil($length * 0.7);
-		$str = base_convert(bin2hex(random_bytes($bytes)), 16, 36);
-		return substr($str, 0, $length);
+		$alphabet = 'abcdefghijklmnopqrstuvwxyz1234567890';
+		$out = '';
+
+		for ($i = 0; $i < (int)$length; $i++) {
+			$pos = random_int(0, strlen($alphabet) - 1);
+			$char = $alphabet[$pos];
+			$out .= $char;
+		}
+
+		return $out;
 	}
 
 	static public function uuid(): string
@@ -2117,7 +1712,7 @@ class Utils
 	 */
 	static public function getVersionHash(): string
 	{
-		return substr(sha1(paheko_version() . paheko_manifest() . ROOT . SECRET_KEY), 0, 10);
+		return substr(sha1(paheko_version() . paheko_manifest() . ROOT . LOCAL_SECRET_KEY), 0, 10);
 	}
 
 	/**
@@ -2312,6 +1907,10 @@ class Utils
 			return;
 		}
 
+		if (preg_match('/curl|wget/', $_SERVER['HTTP_USER_AGENT'] ?? '')) {
+			return;
+		}
+
 		$is_html = false;
 
 		foreach (headers_list() as $header) {
@@ -2364,7 +1963,7 @@ class Utils
 			#__profiler { position: fixed; bottom: 0; left: 0; right: 0; z-index: 30000; }
 			#__profiler header { display: flex; cursor: pointer; background: #000; color: #fff; height: 2em; }
 			#__profiler header:hover { background: #600; }
-			#__profiler span { display: flex; align-items: center; padding: .2em .7em; font-size: 1em; border-right: 1px solid #666; }
+			#__profiler span, #__profiler a { display: flex; align-items: center; padding: .2em .7em; font-size: 1em; border-right: 1px solid #666; color: inherit; }
 			#__profiler span i { display: block; font-size: 1.8em; font-style: normal; margin-right: .5em; line-height: 1em; }
 			#__profiler.log { top: 0; }
 			#__profiler table { display: none; }
@@ -2382,6 +1981,7 @@ class Utils
 					<span title="Time taken by Paheko" class="%s"><i>🕑</i> %s ms</span>
 					<span title="RAM usage"><i>🍔</i>%s MiB</span>
 					<span title="SQL" class="%s"><i>⛁</i> %d in %d ms</span>
+					<a href="%s">Open SQL</a>
 				</header>
 				<table>
 					<thead><tr><td>Time</td><td>SQL</td><td>EXPLAIN</td><td></td></tr></thead>
@@ -2392,7 +1992,8 @@ class Utils
 			$mem,
 			$has_slow_queries ? 'slow' : '',
 			count($db_log),
-			round($db_time / 1000)
+			round($db_time / 1000),
+			self::getLocalURL('!config/advanced/sql.php')
 		);
 
 		$sql_url = self::getLocalURL('!config/advanced/sql.php') . '?query=';
@@ -2414,5 +2015,28 @@ class Utils
 
 		@ob_end_flush();
 		@flush();
+	}
+
+	static public function stripMarkdown(string $str): string
+	{
+		// Links and images
+		$str = preg_replace(';!?\[(.*?)\]\(.*?\);', '$1', $str);
+		$str = preg_replace('!<(?:https?://|mailto:).*?>!', '', $str);
+
+		// Extensions
+		$str = preg_replace('!<<.*?>>!s', '', $str);
+
+		// Headings
+		$str = preg_replace('!^\s*#+!m', '', $str);
+
+		// Quotes
+		$str = preg_replace('!^\s*>+!m', '', $str);
+
+		// Remove HTML tags
+		$str = strip_tags($str);
+
+		// Other symbols
+		$str = str_replace(['*', '_', '[toc]', '`', '~~', '=='], '', $str);
+		return $str;
 	}
 }

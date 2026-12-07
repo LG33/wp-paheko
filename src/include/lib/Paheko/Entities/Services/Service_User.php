@@ -46,6 +46,10 @@ class Service_User extends Entity
 			$this->assert($this->expiry_date >= $this->date, 'La date d\'expiration ne peut être avant la date d\'inscription à l\'activité');
 		}
 
+		if ($this->exists()) {
+			$this->assert(!$this->isModified('id_user'));
+		}
+
 		$db = DB::getInstance();
 		// don't allow an id_fee that does not match a service
 		if (null !== $this->id_fee && !$db->test(Fee::TABLE, 'id = ? AND id_service = ?', $this->id_fee, $this->id_service)) {
@@ -79,10 +83,13 @@ class Service_User extends Entity
 		return DB::getInstance()->test(self::TABLE, $where, array_values($params));
 	}
 
-	public function importForm(?array $source = null)
+	public function importForm(?array $source = null): void
 	{
-		if (null === $source) {
-			$source = $_POST;
+		$source ??= $_POST;
+
+		if ($this->exists()) {
+			// Don't allow to reassign a subscription between users
+			unset($source['id_user']);
 		}
 
 		$service = null;
@@ -129,7 +136,7 @@ class Service_User extends Entity
 			}
 		}
 
-		return parent::importForm($source);
+		parent::importForm($source);
 	}
 
 	public function service(): Service
@@ -161,9 +168,7 @@ class Service_User extends Entity
 
 	public function addPayment(?int $user_id, ?array $source = null): Transaction
 	{
-		if (null === $source) {
-			$source = $_POST;
-		}
+		$source ??= $_POST;
 
 		if (!$this->id_fee) {
 			throw new \RuntimeException('Cannot add a payment to a subscription that is not linked to a fee');
@@ -191,7 +196,8 @@ class Service_User extends Entity
 
 		$label .= sprintf(' (%s)', Users::getName($this->id_user));
 
-		$transaction = Transactions::create(array_merge($source, [
+		$transaction = Transactions::create();
+		$transaction->importForm(array_merge($source, [
 			'type' => Transaction::TYPE_REVENUE,
 			'label' => $label,
 			'id_project' => $source['id_project'] ?? $this->fee()->id_project,
@@ -199,7 +205,6 @@ class Service_User extends Entity
 				'credit' => [$this->fee()->id_account => null],
 				'debit' => $source['account_selector'],
 			]],
-			'id_year' => $this->fee()->id_year,
 		]));
 
 		$transaction->id_creator = $user_id;
@@ -226,9 +231,7 @@ class Service_User extends Entity
 
 	static public function createFromForm(array &$users, ?int $creator_id, bool $from_copy = false, ?array $source = null): self
 	{
-		if (null === $source) {
-			$source = $_POST;
-		}
+		$source ??= $_POST;
 
 		$db = DB::getInstance();
 		$db->begin();

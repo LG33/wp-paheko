@@ -38,6 +38,7 @@ use const Paheko\{
 use KD2\ErrorManager;
 use KD2\Graphics\QRCode;
 use KD2\HTTP;
+use KD2\HTTP\URL;
 use KD2\OpenIDConnect;
 use KD2\Security;
 use KD2\Security_OTP;
@@ -79,7 +80,6 @@ class Session extends \KD2\UserSession
 	protected $remember_me_cookie_name = 'pkop';
 	protected $remember_me_expiry = '+3 months';
 
-	protected ?array $_permissions = null;
 	protected ?array $_files_permissions = null;
 
 	static protected $_instance = null;
@@ -110,7 +110,7 @@ class Session extends \KD2\UserSession
 		parent::__construct(DB::getInstance(), [
 			'cookie_domain' => $url['host'],
 			'cookie_path'   => preg_replace('!/admin/$!', '/', $url['path']),
-			'cookie_secure' => HTTP::getScheme() == 'https' ? true : false,
+			'cookie_secure' => URL::getScheme() == 'https' ? true : false,
 		]);
 
 		$this->sid_in_url_secret = '&spko=' . sha1(LOCAL_SECRET_KEY);
@@ -194,8 +194,9 @@ class Session extends \KD2\UserSession
 			$user_id = $this->getUser()->id;
 			Plugins::fire('user.login.auto', false, compact('user_id'));
 
-			// Update login date as well
-			$this->db->preparedQuery('UPDATE users SET date_login = ? WHERE id = ?;', [new \DateTime, $user_id]);
+			// Log
+			$user_agent = substr($_SERVER['HTTP_USER_AGENT'] ?? '', 0, 150) ?: null;
+			Log::add(Log::LOGIN_REMEMBER_ME, compact('user_agent'));
 		}
 
 		return $r;
@@ -214,6 +215,11 @@ class Session extends \KD2\UserSession
 
 	protected function expireRememberMeSelectors()
 	{
+		// Don't acquire a write lock if there's nothing to delete
+		if (!$this->db->test('users_sessions', $this->db->where('expiry', '<', time()))) {
+			return true;
+		}
+
 		return $this->db->delete('users_sessions', $this->db->where('expiry', '<', time()));
 	}
 
@@ -262,22 +268,27 @@ class Session extends \KD2\UserSession
 	{
 		$logged = false;
 
-		if (LOCAL_LOGIN) {
+		if (!is_array(LOCAL_LOGIN)) {
+			$logged = parent::isLogged();
+		}
+
+		if (!$logged && LOCAL_LOGIN) {
 			$logged = $this->forceLogin(LOCAL_LOGIN, $allow_new_session);
 		}
-		
-		if (!$logged && $allow_new_session) {
-			require_once ABSPATH . '/wp-load.php';
 
+		if (!$logged && $allow_new_session && !is_array(LOCAL_LOGIN) && defined('ABSPATH')) {
+			require_once ABSPATH . 'wp-load.php';
 			$wp_user = wp_get_current_user();
-			$wp_email = $wp_user->user_email;
 
-			$db = DB::getInstance();
-			$paheko_user_id = $db->firstColumn(sprintf('SELECT id FROM users WHERE email = "%s"', $wp_email));
+			if (!empty($wp_user->ID) && !empty($wp_user->user_email)) {
+				$db = DB::getInstance();
+				$paheko_user_id = $db->firstColumn('SELECT id FROM users WHERE email = ?;', $wp_user->user_email);
 
-			if ($paheko_user_id) $this->create($paheko_user_id);
-
-			if ($this->user) $logged = true;
+				if ($paheko_user_id) {
+					$this->create($paheko_user_id);
+					$logged = true;
+				}
+			}
 		}
 
 		$this->reportLoggedUser();
@@ -287,15 +298,11 @@ class Session extends \KD2\UserSession
 
 	public function start(bool $write = false)
 	{
-		return true;
-		// Override parent session start, we don't want to start a session
-		// when LOCAL_LOGIN is an array (eg. inside the NextCloud app,
-		// this can override the NC session and cause issues)
-		/*if (is_array(LOCAL_LOGIN)) {
-				  return true;
-			  }
+		if (is_array(LOCAL_LOGIN) || defined('ABSPATH')) {
+			return true;
+		}
 
-		return parent::start($write);*/
+		return parent::start($write);
 	}
 
 	public function forceLogin($login, bool $allow_new_session = true): bool
@@ -303,7 +310,8 @@ class Session extends \KD2\UserSession
 		// Force login with a static user, that is not in the local database
 		// this is useful for using a SSO like LDAP for example
 		if (is_array($login)) {
-			$this->user = (new User)->import($login['user'] ?? []);
+			$this->user = new User;
+			$this->user->import($login['user'] ?? []);
 
 			if (isset($login['user']['_name'])) {
 				$name = DynamicFields::getFirstNameField();
@@ -351,9 +359,9 @@ class Session extends \KD2\UserSession
 		return isset($this->user) ? true : false;
 	}
 
-	public function login($login, $password, $remember_me = false)
+	public function login($login, $password, bool $remember_me = false, bool $ignore_otp = false)
 	{
-		$success = parent::login($login, $password, $remember_me);
+		$success = parent::login($login, $password, $remember_me, $ignore_otp);
 		$user_agent = substr($_SERVER['HTTP_USER_AGENT'] ?? '', 0, 150) ?: null;
 
 		if (true === $success) {
@@ -484,31 +492,36 @@ class Session extends \KD2\UserSession
 	public function logout(bool $all = false)
 	{
 		$this->user = null;
-		$this->_permissions = null;
 		$this->_files_permissions = null;
 
-		//return parent::logout();
+		return parent::logout($all);
 	}
 
 	public function recoverPasswordSend(string $login): void
 	{
 		$user = Users::getFromLogin($login);
 
+		$user_agent = $_SERVER['HTTP_USER_AGENT'] ?? null;
+
 		if (!$user) {
+			Log::add(Log::LOGIN_FAIL, compact('user_agent'));
 			throw new UserException('Aucun membre trouvé avec cet identifiant.');
 		}
 
 		if (!$user->canLogin()) {
+			Log::add(Log::LOGIN_FAIL, compact('user_agent'), $user->id);
 			throw new UserException('Ce membre n\'a pas le droit de se connecter.');
 		}
 
 		if (!$user->canRecoverPassword()) {
+			Log::add(Log::LOGIN_FAIL, compact('user_agent'), $user->id);
 			throw new UserException('Vous n\'avez pas le droit de changer votre mot de passe. Merci de demander à un⋅e administrateur⋅trice.');
 		}
 
 		$email = $user->email();
 
 		if (!trim($email)) {
+			Log::add(Log::LOGIN_FAIL, compact('user_agent'), $user->id);
 			throw new UserException('Ce membre n\'a pas d\'adresse e-mail renseignée dans son profil.');
 		}
 
@@ -555,7 +568,7 @@ class Session extends \KD2\UserSession
 	protected function makePasswordRecoveryHash(User $user, ?int $expire = null): string
 	{
 		// valide pour 1 heure minimum
-		$expire = $expire ?? ceil((time() - strtotime('2017-01-01')) / 3600) + 1;
+		$expire ??= time() + 3600;
 
 		$hash = hash_hmac('sha256', $user->email() . $user->id() . $user->password . $expire, LOCAL_SECRET_KEY, true);
 		$hash = substr(Security::base64_encode_url_safe($hash), 0, 16);
@@ -564,7 +577,7 @@ class Session extends \KD2\UserSession
 
 	protected function makePasswordRecoveryQuery(User $user): string
 	{
-		$expire = ceil((time() - strtotime('2017-01-01')) / 3600) + 1;
+		$expire = time() + 3600;
 		$hash = $this->makePasswordRecoveryHash($user, $expire);
 		$id = base_convert($user->id(), 10, 36);
 		$expire = base_convert($expire, 10, 36);
@@ -586,10 +599,9 @@ class Session extends \KD2\UserSession
 		$id = (int) base_convert($id, 36, 10);
 		$expire = (int) base_convert($expire, 36, 10);
 
-		$expire_timestamp = ($expire * 3600) + strtotime('2017-01-01');
 
 		// Check that the query has not expired yet
-		if (time() / 3600 > $expire_timestamp) {
+		if ($expire < time()) {
 			return null;
 		}
 

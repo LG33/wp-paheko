@@ -10,24 +10,7 @@
 		<fieldset>
 			<legend>Qui peut accéder à cette extension ?</legend>
 			<dl>
-				{input type="radio" name="restrict" value="connect_1" default=$current_permission label="Tous les membres pouvant se connecter"}
-				{input type="radio" name="restrict" value="config_9" default=$current_permission label="Seulement les membres ayant accès à la configuration"}
-				<dt><strong>Seulement les membres ayant accès à la gestion des membres…</strong></dt>
-				{input type="radio" name="restrict" value="users_1" default=$current_permission label="… en lecture"}
-				{input type="radio" name="restrict" value="users_2" default=$current_permission label="… en lecture et écriture"}
-				{input type="radio" name="restrict" value="users_9" default=$current_permission label="… en administration"}
-				<dt><strong>Seulement les membres ayant accès à la comptabilité…</strong></dt>
-				{input type="radio" name="restrict" value="accounting_1" default=$current_permission label="… en lecture"}
-				{input type="radio" name="restrict" value="accounting_2" default=$current_permission label="… en lecture et écriture"}
-				{input type="radio" name="restrict" value="accounting_9" default=$current_permission label="… en administration"}
-				<dt><strong>Seulement les membres ayant accès aux documents…</strong></dt>
-				{input type="radio" name="restrict" value="documents_1" default=$current_permission label="… en lecture"}
-				{input type="radio" name="restrict" value="documents_2" default=$current_permission label="… en lecture et écriture"}
-				{input type="radio" name="restrict" value="documents_9" default=$current_permission label="… en administration"}
-				<dt><strong>Seulement les membres ayant accès à la gestion du site web…</strong></dt>
-				{input type="radio" name="restrict" value="web_1" default=$current_permission label="… en lecture"}
-				{input type="radio" name="restrict" value="web_2" default=$current_permission label="… en lecture et écriture"}
-				{input type="radio" name="restrict" value="web_9" default=$current_permission label="… en administration"}
+				{input type="select_groups" name="restrict" default=$current_permission label="Qui peut accéder à cette extension ?" required=true options=$restrict_options}
 			</dl>
 		</fieldset>
 		<p class="submit">

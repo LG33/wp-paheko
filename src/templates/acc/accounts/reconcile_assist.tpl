@@ -116,7 +116,7 @@
 						<td class="check">
 							{input type="checkbox" name="reconcile[%d]"|args:$line.journal.id_line value="1" default=$line.journal.reconciled}
 						</td>
-						<td class="num"><a href="{$admin_url}acc/transactions/details.php?id={$line.journal.id}">#{$line.journal.id}</a></td>
+						<td class="num"><a href="{$admin_url}acc/transactions/details.php?id={$line.journal.id}">{$line.journal.id}</a></td>
 						<td>{$line.journal.date|date_short}</td>
 						<td class="money">
 							{if $line.journal.credit}

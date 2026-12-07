@@ -98,7 +98,7 @@ namespace {
 	$error = null;
 
 	@mkdir(INSTALL_DIR);
-	$i = new KD2\FossilInstaller(WEBSITE, __DIR__, INSTALL_DIR, '!^paheko-(.*)\.tar\.gz$!');
+	$i = new KD2\FossilInstaller(WEBSITE, __DIR__, INSTALL_DIR, '!^paheko-(.*)\.zip$!');
 
 	if ($step == 'download') {
 		$latest = $i->latest();

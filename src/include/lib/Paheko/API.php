@@ -240,7 +240,7 @@ class API
 			$this->requireAccess(Session::ACCESS_WRITE);
 
 			$user = Users::create();
-			$user->importForm($this->params);
+			$this->importParams($user);
 			$user->setNumberIfEmpty();
 
 			if (empty($this->params['force_duplicate']) && $user->checkDuplicate()) {
@@ -288,7 +288,7 @@ class API
 				$id_fee = intval($this->params['id_fee'] ?? 0) ?: null;
 
 				$su = Services_User::create($user->id(), $id_service, $id_fee);
-				$su->importForm($params);
+				$this->importParams($su, $params);
 				$su->save();
 				return $su->asArray(true);
 			}
@@ -305,7 +305,7 @@ class API
 					throw new APIException($e->getMessage(), 403, $e);
 				}
 
-				$user->importForm($this->params);
+				$this->importParams($user);
 				$user->save();
 			}
 			elseif ($this->method === 'DELETE') {
@@ -348,7 +348,9 @@ class API
 			$path = tempnam(CACHE_ROOT, 'tmp-import-api');
 
 			if ($this->method === 'POST') {
-				if (empty($_FILES['file']['tmp_name']) || !empty($_FILES['file']['error'])) {
+				if (empty($_FILES['file']['tmp_name'])
+					|| !empty($_FILES['file']['error'])
+					|| !is_uploaded_file($_FILES['file']['tmp_name'])) {
 					throw new APIException('Empty file or no file was sent.', 400);
 				}
 
@@ -439,6 +441,12 @@ class API
 
 		switch ($fn) {
 			case 'list':
+				$param = is_numeric($param) ? (int) $param : null;
+
+				if (!$param) {
+					throw new APIException('Invalid category ID', 400);
+				}
+
 				return [
 					'categories' => array_map(fn($p) => $p->asArray(true), Web::listCategories($param)),
 					'pages' => array_map(fn($p) => $p->asArray(true), Web::listPages($param)),
@@ -446,7 +454,8 @@ class API
 			case 'attachment':
 				$attachment = Files::getFromURI($param);
 
-				if (!$attachment) {
+				if (!$attachment
+					|| $attachment->context() !== $attachment::CONTEXT_WEB) {
 					throw new APIException('Page not found', 404);
 				}
 
@@ -492,7 +501,7 @@ class API
 
 				$this->requireAccess(Session::ACCESS_WRITE);
 				$transaction = new Transaction;
-				$transaction->importFromAPI($this->params);
+				$this->importParams($transaction, null, 'importFromAPI');
 				$transaction->save();
 
 				if (!empty($this->params['linked_users'])) {
@@ -605,7 +614,7 @@ class API
 				}
 				elseif ($this->method == 'POST') {
 					$this->requireAccess(Session::ACCESS_WRITE);
-					$transaction->importFromAPI($this->params);
+					$this->importParams($transaction, null, 'importFromAPI');
 					$transaction->save();
 
 					if (!empty($this->params['linked_users'])) {
@@ -746,28 +755,30 @@ class API
 			}
 
 			$this->requireAccess(Session::ACCESS_ADMIN);
-
-			$path = tempnam(CACHE_ROOT, 'tmp-import-api');
-
-			if ($this->method === 'POST') {
-				if (empty($_FILES['file']['tmp_name']) || !empty($_FILES['file']['error'])) {
-					throw new APIException('Empty file or no file was sent.', 400);
-				}
-
-				$path = $_FILES['file']['tmp_name'] ?? null;
-			}
-			else {
-				$fp = fopen($path, 'wb');
-				stream_copy_to_stream($this->file_pointer, $fp);
-				fclose($fp);
-				$this->closeFilePointer();
-			}
-
-			if (!$path) {
-				throw new APIException('Empty CSV file', 400);
-			}
+			$path = null;
 
 			try {
+				if ($this->method === 'POST') {
+					if (empty($_FILES['file']['tmp_name'])
+						|| !empty($_FILES['file']['error'])
+						|| !is_uploaded_file($_FILES['file']['tmp_name'])) {
+						throw new APIException('Empty file or no file was sent.', 400);
+					}
+
+					$path = $_FILES['file']['tmp_name'] ?? null;
+				}
+				else {
+					$path = tempnam(CACHE_ROOT, 'tmp-import-api');
+					$fp = fopen($path, 'wb');
+					stream_copy_to_stream($this->file_pointer, $fp);
+					fclose($fp);
+					$this->closeFilePointer();
+				}
+
+				if (!$path) {
+					throw new APIException('Empty CSV file', 400);
+				}
+
 				if (!filesize($path)) {
 					throw new APIException('Invalid upload', 400);
 				}
@@ -787,11 +798,25 @@ class API
 				return null;
 			}
 			finally {
-				Utils::safe_unlink($path);
+				if ($path) {
+					Utils::safe_unlink($path);
+				}
 			}
 		}
 		else {
 			throw new APIException('Unknown user action', 404);
+		}
+	}
+
+	public function importParams(Entity $entity, ?array $params = null, string $name = 'importForm'): void
+	{
+		$params ??= $this->params;
+
+		try  {
+			$entity->$name($params);
+		}
+		catch (\UnexpectedValueException $e) {
+			throw new APIException($e->getMessage(), 400, $e);
 		}
 	}
 
@@ -805,12 +830,12 @@ class API
 			throw new APIException('Access to error log is disabled.', 403);
 		}
 
-		if ($uri == 'report') {
+		$this->requireAccess(Session::ACCESS_ADMIN);
+
+		if ($uri === 'report') {
 			if ($this->method != 'POST') {
 				throw new APIException('Wrong request method', 400);
 			}
-
-			$this->requireAccess(Session::ACCESS_ADMIN);
 
 			$body = self::getRequestInput();
 			$report = json_decode($body);

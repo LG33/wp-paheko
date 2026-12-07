@@ -33,15 +33,19 @@ class Shares
 		return EM::findOne(Share::class, 'SELECT * FROM @TABLE WHERE hash_id = ? AND (expiry IS NULL OR expiry > ?) LIMIT 1;', $hash_id, new DateTime);
 	}
 
-	static public function create(File $file, ?Session $session, int $option, int $ttl, ?string $password = null): Share
+	static public function create(File $file, ?Session $session, int $option, ?int $ttl = null, ?string $password = null): Share
 	{
+		if ($file->isDir()) {
+			throw new \LogicException('Cannot create share for directory so far');
+		}
+
 		$share = new Share;
 		$share->set('hash_id', Utils::random_string(12));
 		$share->set('id_user', $session ? $session::getUserId() : null);
 		$share->set('id_file', $file->id());
 		$share->set('created', new DateTime);
 
-		$share->importForm(compact('option', 'ttl', 'password'));
+		$share->import(compact('option', 'ttl', 'password'));
 
 		return $share;
 	}
@@ -92,13 +96,35 @@ class Shares
 		return $columns;
 	}
 
-	static public function getList(): DynamicList
+	static public function getList(?Session $session): DynamicList
 	{
 		$tables = Share::TABLE . ' AS s
 			INNER JOIN files AS f ON f.id = s.id_file
 			LEFT JOIN users AS u ON u.id = s.id_user';
 
-		$list = new DynamicList(self::getListedColumns(true), $tables);
+		$params = [];
+		$where = ['f.trash IS NULL'];
+
+		// Only list shares for files we can access
+		if (null != $session && !$session->canAccess($session::SECTION_CONFIG, $session::ACCESS_ADMIN)) {
+			$where[] = 'f.path LIKE ?';
+			$params[] = File::CONTEXT_DOCUMENTS . '/%';
+
+			if ($session->canAccess($session::SECTION_ACCOUNTING, $session::ACCESS_READ)) {
+				$where[] = 'f.path LIKE ?';
+				$params[] = File::CONTEXT_TRANSACTION . '/%';
+			}
+
+			if ($session->canAccess($session::SECTION_USERS, $session::ACCESS_READ)) {
+				$where[] = 'f.path LIKE ?';
+				$params[] = File::CONTEXT_USER . '/%';
+			}
+		}
+
+		$where = implode(' AND ', $where);
+
+		$list = new DynamicList(self::getListedColumns(true), $tables, $where);
+		$list->setParameters($params);
 		$list->orderBy('created', true);
 		$list->setPageSize(null);
 		return $list;
@@ -106,7 +132,7 @@ class Shares
 
 	static public function getListForFile(File $file): DynamicList
 	{
-		$list = self::getList();
+		$list = self::getList(null);
 		$list->setColumns(self::getListedColumns(false));
 		$list->setConditions('id_file = ' . (int)$file->id());
 		$list->setPageSize(null);

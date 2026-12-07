@@ -79,24 +79,29 @@ $fields = DF::getInstance()->all();
 			{/if}
 			<br />
 			{if $email.invalid}
-				{tag label="Adresse invalide" color="darkred"}
+				{tag label="Adresse invalide" status="red"}
 			{elseif $email && $email->hasReachedFailLimit()}
-				{tag label="Adresse bloquée" color="darkorange"}
+				{tag label="Adresse bloquée" status="orange"}
 			{elseif $email.verified}
-				{tag label="Adresse vérifiée" color="darkgreen"}
+				{tag label="Adresse vérifiée" status="green"}
 			{*
 			{else}
-				{tag label="Adresse non vérifiée" color="darkgrey"}
+				{tag label="Adresse non vérifiée" status="grey"}
 			*}
 			{/if}
-			{linkbutton href="!users/mailing/status/address.php?address=%s"|args:$address label="Détails de l'adresse e-mail" shape="history" target="_dialog"}
+			{if $context !== 'user'}
+				{linkbutton href="!users/mailing/status/address.php?address=%s"|args:$address label="Détails de l'adresse e-mail" shape="history" target="_dialog"}
+			{/if}
 		</dd>
 		<dt>Préférences de réception</dt>
 		<dd>
 			{if $email.accepts_messages}{icon shape="check"}{else}{icon shape="uncheck"}{/if} Messages personnels<br />
 			{if $email.accepts_reminders}{icon shape="check"}{else}{icon shape="uncheck"}{/if} Rappels de cotisation et d'activité<br />
 			{if $email.accepts_mailings}{icon shape="check"}{else}{icon shape="uncheck"}{/if} Messages collectifs<br />
-			{if $session->canAccess($session::SECTION_USERS, $session::ACCESS_WRITE)}
+			{if $context === 'user'}
+				<?php $url = $email::getOptoutURL($email->hash); ?>
+				{linkbutton target="_blank" label="Modifier mes préférences" href=$url shape="settings"}
+			{elseif $session->canAccess($session::SECTION_USERS, $session::ACCESS_WRITE)}
 				{linkbutton target="_dialog" label="Modifier les préférences" href="!users/mailing/status/preferences.php?address=%s"|args:$value shape="settings"}
 			{/if}
 		{/if}

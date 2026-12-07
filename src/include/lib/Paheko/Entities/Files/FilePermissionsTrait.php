@@ -2,12 +2,18 @@
 
 namespace Paheko\Entities\Files;
 
+use Paheko\Config;
 use Paheko\Users\Session;
 use Paheko\Template;
 use Paheko\UserException;
+use Paheko\Web\Web;
+use Paheko\Entities\Web\Page;
 
 trait FilePermissionsTrait
 {
+	protected bool $_is_public;
+	protected int $_page_status;
+
 	public function validateCanRead(?Session $session = null): void
 	{
 		if (!$this->canRead($session)) {
@@ -16,20 +22,60 @@ trait FilePermissionsTrait
 		}
 	}
 
+	public function isPublic(?Session $session = null): bool
+	{
+		if (isset($this->_is_public)) {
+			return $this->_is_public;
+		}
+
+		$context = $this->context();
+
+		// Some config files are public
+		if ($context === self::CONTEXT_CONFIG) {
+			$file = array_search($this->path, Config::FILES);
+
+			$this->_is_public = $file && in_array($file, Config::FILES_PUBLIC, true);
+		}
+		// Files served by website are always public, unless they're private or draft
+		elseif ($context === self::CONTEXT_WEB) {
+			$uri = basename($this->parent);
+			$this->_page_status ??= Web::getStatusByURI($uri);
+			$this->_is_public = ($this->_page_status === Page::STATUS_ONLINE);
+		}
+		else {
+			$this->_is_public = false;
+		}
+
+		return $this->_is_public;
+	}
+
 	public function canRead(?Session $session = null): bool
 	{
-		// Web pages and config files are always public
-		if ($this->isPublic()) {
+
+		$session ??= Session::getInstance();
+
+		// Some web attachments and config files are always public
+		if ($this->isPublic($session)) {
 			return true;
 		}
 
-		$session ??= Session::getInstance();
+		// Check for private web pages that we are logged-in
+		// _page_status should be filled by isPublic if this file is linked to a web page
+		if (isset($this->_page_status)
+			&& $this->_page_status === Page::STATUS_PRIVATE)
+		{
+			return $session->isLogged();
+		}
 
 		return $session->checkFilePermission($this->path, 'read');
 	}
 
 	public function canShare(?Session $session = null): bool
 	{
+		if ($this->isDir()) {
+			return false; // TODO: allow to share folders
+		}
+
 		$session ??= Session::getInstance();
 
 		if (!$session->isLogged()) {
@@ -79,7 +125,7 @@ trait FilePermissionsTrait
 
 	public function canMoveTo(string $destination, ?Session $session = null): bool
 	{
-		return self::canMove($session) && self::canCreate($destination);
+		return $this->canMove($session) && self::canCreate($destination, $session);
 	}
 
 	public function canMove(?Session $session = null): bool
@@ -101,7 +147,7 @@ trait FilePermissionsTrait
 			return false;
 		}
 
-		return $this->canRead() && self::canCreate($destination);
+		return $this->canRead() && self::canCreate($destination, $session);
 	}
 
 	public function canCreateDirHere(?Session $session = null)
@@ -141,7 +187,7 @@ trait FilePermissionsTrait
 
 	public function canRename(?Session $session = null): bool
 	{
-		return $this->canCreate($this->parent ?? '', $session);
+		return self::canCreate($this->parent ?? '', $session);
 	}
 
 	static public function canCreate(string $path, ?Session $session = null): bool

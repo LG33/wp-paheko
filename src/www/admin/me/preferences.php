@@ -14,7 +14,11 @@ $csrf_key = 'my_preferences';
 
 $form->runIf('save', function () use ($user) {
 	foreach ($user::PREFERENCES as $key => $v) {
-		$user->setPreference($key, f($key));
+		if (!isset($_POST[$key])) {
+			continue;
+		}
+
+		$user->setPreference($key, $_POST[$key]);
 	}
 	$user->savePreferences();
 }, $csrf_key, '!me/preferences.php?ok');

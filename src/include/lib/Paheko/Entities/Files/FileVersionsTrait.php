@@ -10,7 +10,7 @@ use const Paheko\{FILE_VERSIONING_MAX_SIZE, FILE_VERSIONING_POLICY};
 
 trait FileVersionsTrait
 {
-	protected function createVersionName(int $v, ?int $ts = null, string $name = '')
+	protected function createVersionName(int $v, ?int $ts = null, string $name = ''): string
 	{
 		$ts ??= time();
 
@@ -23,11 +23,15 @@ trait FileVersionsTrait
 		return sprintf('%08d.%d.%s', $v, $ts, $name);
 	}
 
-	protected function createVersion()
+	protected function createVersion(): void
 	{
 		// Don't version empty content
 		if (0 === $this->getModifiedProperty('size')) {
 			return;
+		}
+
+		if ($this->isVersion()) {
+			throw new \LogicException('File is itself a version');
 		}
 
 		if (!in_array($this->context(), self::VERSIONED_CONTEXTS)) {
@@ -78,6 +82,10 @@ trait FileVersionsTrait
 	 */
 	public function deleteVersions(): bool
 	{
+		if ($this->isVersion()) {
+			throw new \LogicException('File is itself a version');
+		}
+
 		$parent = Files::get(self::CONTEXT_VERSIONS . '/' . $this->path);
 
 		if ($parent) {
@@ -89,6 +97,10 @@ trait FileVersionsTrait
 
 	public function pruneVersions(): void
 	{
+		if ($this->isVersion()) {
+			throw new \LogicException('File is itself a version');
+		}
+
 		$now = time();
 
 		$policy = Files::getVersioningPolicy();
@@ -163,6 +175,10 @@ trait FileVersionsTrait
 
 	public function getVersion(int $v): ?self
 	{
+		if ($this->isVersion()) {
+			throw new \LogicException('File is itself a version');
+		}
+
 		$v = EM::getInstance(File::class)->one(
 			'SELECT * FROM @TABLE WHERE parent = ? AND name LIKE ? LIMIT 1;',
 			self::CONTEXT_VERSIONS . '/' . $this->path,
@@ -171,6 +187,10 @@ trait FileVersionsTrait
 
 		if (!$v) {
 			throw new \InvalidArgumentException('Version not found');
+		}
+
+		if (!$v->isVersion()) {
+			throw new \LogicException('File is NOT a version');
 		}
 
 		return $v;
@@ -196,6 +216,10 @@ trait FileVersionsTrait
 
 	public function renameVersion(int $v, string $name): void
 	{
+		if ($this->isVersion()) {
+			throw new \LogicException('File is itself a version');
+		}
+
 		$v = $this->getVersion($v);
 
 		$meta = $this->getVersionMetadata($v);
@@ -204,29 +228,58 @@ trait FileVersionsTrait
 		$v->changeFileName($new_name);
 	}
 
-	public function restoreVersion(int $v): File
+	public function restoreVersion(int $i): File
 	{
-		$v = $this->getVersion($v);
+		if ($this->isVersion()) {
+			throw new \LogicException('File is itself a version');
+		}
 
+		$v = $this->getVersion($i);
+
+		if (!$v) {
+			throw new \InvalidArgumentException('The version is not found');
+		}
+
+		// Create a version of the current state of the file, so we can go back if we did something wrong
 		$this->createVersion();
+
+		// Rename current version to overwrite existing file
 		$v->rename($this->path);
+
 		return $v;
 	}
 
 	public function deleteVersion(int $v): void
 	{
+		if ($this->isVersion()) {
+			throw new \LogicException('File is itself a version');
+		}
+
 		$v = $this->getVersion($v);
+
+		if (!$v) {
+			throw new \InvalidArgumentException('The version is not found');
+		}
+
 		$v->delete();
 	}
 
 	public function downloadVersion(int $v): void
 	{
+		if ($this->isVersion()) {
+			throw new \LogicException('File is itself a version');
+		}
+
 		$v = $this->getVersion($v);
 		$v->serve($this->name);
 	}
 
 	public function listVersions(): array
 	{
+		if ($this->isVersion()) {
+			throw new \LogicException('File is itself a version');
+		}
+
 		$out = [];
 
 		foreach (Files::list(self::CONTEXT_VERSIONS . '/' . $this->path) as $v) {
@@ -239,10 +292,15 @@ trait FileVersionsTrait
 
 	public function getVersionsDirectory(): ?File
 	{
-		if ($this->context() === self::CONTEXT_VERSIONS) {
+		if ($this->isVersion()) {
 			return null;
 		}
 
 		return Files::get(self::CONTEXT_VERSIONS . '/' . $this->path);
+	}
+
+	public function isVersion(): bool
+	{
+		return $this->context() === self::CONTEXT_VERSIONS;
 	}
 }

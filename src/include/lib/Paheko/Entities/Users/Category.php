@@ -117,20 +117,7 @@ class Category extends Entity
 		$this->assert(!$has_duplicate, 'Une catégorie existe déjà avec ce nom');
 	}
 
-	public function importForm(?array $source = null)
-	{
-		$source ??= $_POST;
-
-		foreach (['allow_passwordless_login', 'hidden', 'force_otp', 'force_pgp'] as $key) {
-			if (isset($source[$key . '_present'])) {
-				$source[$key] = boolval($source[$key] ?? false);
-			}
-		}
-
-		parent::importForm($source);
-	}
-
-	public function delete(): bool
+	protected function beforeDelete(): void
 	{
 		$db = DB::getInstance();
 		$config = Config::getInstance();
@@ -142,8 +129,6 @@ class Category extends Entity
 		if ($db->test('users', 'id_category = ?', $this->id())) {
 			throw new UserException('La catégorie contient encore des membres, il n\'est pas possible de la supprimer.');
 		}
-
-		return parent::delete();
 	}
 
 	public function setAllPermissions(int $access): void

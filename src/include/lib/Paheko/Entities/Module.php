@@ -4,6 +4,7 @@ namespace Paheko\Entities;
 
 use Paheko\Entity;
 use Paheko\DB;
+use Paheko\PDF;
 use Paheko\Plugins;
 use Paheko\UserException;
 use Paheko\ValidationException;
@@ -11,14 +12,17 @@ use Paheko\Utils;
 use Paheko\Files\Files;
 use Paheko\UserTemplate\Modules;
 use Paheko\UserTemplate\UserTemplate;
+use Paheko\Users\Categories;
 use Paheko\Users\Session;
 use Paheko\Web\Cache;
 use Paheko\Web\Router;
 
-use KD2\ZipWriter;
-
 use Paheko\Entities\Files\File;
 use Paheko\Entities\Users\Category;
+use Paheko\Entities\Web\Page;
+
+use KD2\HTTP\URL;
+use KD2\ZipWriter;
 
 use stdClass;
 
@@ -63,21 +67,33 @@ class Module extends Entity
 	protected string $name;
 
 	protected string $label;
-	protected ?string $description;
-	protected ?string $author;
-	protected ?string $author_url;
-	protected ?string $restrict_section;
-	protected ?int $restrict_level;
-	protected bool $home_button;
-	protected bool $menu;
-	protected ?\stdClass $config;
-	protected bool $enabled;
-	protected bool $web;
+	protected ?string $description = null;
+	protected ?string $author = null;
+	protected ?string $author_url = null;
+	protected ?string $restrict_section = null;
+	protected ?int $restrict_level = null;
+	protected bool $home_button = false;
+	protected bool $menu = false;
+	protected ?\stdClass $config = null;
+	protected bool $enabled = false;
+	protected bool $web = false;
 
 	/**
 	 * System modules are always available, disabling them only hides the links
 	 */
-	protected bool $system;
+	protected bool $system = false;
+
+	const FORM_PROPERTIES = [
+		'name',
+		'label',
+		'description',
+		'author',
+		'author_url',
+		'restrict_section',
+		'restrict_level',
+		'home_button',
+		'menu',
+	];
 
 	protected bool $_table_exists;
 
@@ -99,15 +115,19 @@ class Module extends Entity
 	{
 		$this->assert(!$this->_broken_message, $this->_broken_message);
 		$this->assertIsValid();
-		$this->assert(trim($this->label) !== '', 'Le libellé ne peut rester vide');
-		$this->assert(!isset($this->author_url) || preg_match('!^(?:https?://|mailto:)!', $this->author_url), 'L\'adresse du site de l\'auteur est invalide');
+		$this->assert(isset($this->label) && trim($this->label) !== '', 'Le libellé ne peut rester vide');
+		$this->assert(mb_strlen($this->label) <= 200, 'Le libellé ne peut faire plus de 200 caractères');
+		$this->assert(!isset($this->description) || mb_strlen($this->description) <= 10_000, 'La description ne peut faire plus de 10000 caractères');
+		$this->assert(!isset($this->author) || mb_strlen($this->author) <= 100, 'Le nom de l\'auteur ne peut faire plus de 100 caractères');
 
-		$this->assert(!isset($this->restrict_section) || in_array($this->restrict_section, Session::SECTIONS, true), 'Restriction de section invalide');
+		if (isset($this->author_url)) {
+			$this->assert(URL::isValidURL($this->author_url), 'L\'adresse du site de l\'auteur est invalide');
+			$this->assert(strlen($this->author_url) <= 500, 'L\'adresse du site de l\'auteur ne peut faire plus de 500 caractères');
+		}
 
-		if (isset($this->restrict_section)) {
-			$this->assert(isset($this->restrict_level) && in_array($this->restrict_level, Session::ACCESS_LEVELS, true), 'Restriction de niveau invalide');
-			$this->assert(array_key_exists($this->restrict_level, Category::PERMISSIONS[$this->restrict_section]['options']),
-				'This restricted access level doesn\'t exist for this section');
+		if (isset($this->restrict_section) || isset($this->restrict_level)) {
+			$this->assert(isset($this->restrict_section, $this->restrict_level), 'restrict_section and restrict_level must be both set, or both null');
+			$this->assert(Categories::isPermissionValid($this->restrict_section, $this->restrict_level), 'invalid restrict_section or restrict_level value');
 		}
 
 		if (!$this->exists()) {
@@ -123,11 +143,9 @@ class Module extends Entity
 		$this->assert(!in_array($this->name, PLUGINS_BLOCKLIST ?? [], true), 'Ce nom unique de module ne peut être utilisé, merci d\'en choisir un autre');
 	}
 
-	public function importForm(?array $source = null)
+	public function importForm(?array $source = null): void
 	{
-		if (null === $source) {
-			$source = $_POST;
-		}
+		$source ??= $_POST;
 
 		if (isset($source['restrict'])) {
 			$this->set('restrict_section', strtok($source['restrict'], '_') ?: null);
@@ -171,10 +189,15 @@ class Module extends Entity
 		}
 
 		if ($use_local && ($file = Files::get($this->path(self::META_FILE)))) {
+			// Don't try to fetch if user has created a module.ini directory instead of file
+			if ($file->isDir()) {
+				return null;
+			}
+
 			$ini = $file->fetch();
 			$from_dist = false;
 		}
-		elseif (file_exists($this->distPath(self::META_FILE))) {
+		elseif ($this->hasDistFile(self::META_FILE)) {
 			$ini = file_get_contents($this->distPath(self::META_FILE));
 			$from_dist = true;
 		}
@@ -245,7 +268,8 @@ class Module extends Entity
 		$this->set('description', $ini->description ?? null);
 		$this->set('author', $ini->author ?? null);
 		$this->set('author_url', $ini->author_url ?? null);
-		$this->set('web', !empty($ini->web));
+		// Make sure web module is always marked as web, even if someone sets web=false in INI
+		$this->set('web', $this->name === 'web' || !empty($ini->web));
 		$this->set('home_button', !empty($ini->home_button));
 		$this->set('menu', !empty($ini->menu));
 
@@ -302,7 +326,7 @@ class Module extends Entity
 		$db->delete('modules_templates', 'id_module = ' . (int)$this->id());
 
 		foreach ($check as $file => $label) {
-			if (Files::exists($this->path($file)) || file_exists($this->distPath($file))) {
+			if (Files::exists($this->path($file)) || $this->hasDistFile($file)) {
 				$db->insert('modules_templates', ['id_module' => $this->id(), 'name' => $file]);
 			}
 		}
@@ -342,9 +366,20 @@ class Module extends Entity
 		return self::ROOT . '/' . $this->name . ($file ? '/' . $file : '');
 	}
 
-	public function distPath(?string $file = null): string
+	public function distPath(?string $file = null): ?string
 	{
-		return self::DIST_ROOT . '/' . $this->name . ($file ? '/' . $file : '');
+		$path =  self::DIST_ROOT . '/' . $this->name . ($file ? '/' . $file : '');
+		$path = realpath($path);
+
+		if ($file) {
+
+			// Make sure path is inside module root, or it might be some path traversal issue
+			if (0 !== strpos($path, $this->distPath())) {
+				return null;
+			}
+		}
+
+		return $path;
 	}
 
 	public function dir(): ?File
@@ -374,7 +409,7 @@ class Module extends Entity
 
 	public function hasLocalFile(string $path): bool
 	{
-		return Files::exists($this->path($path));
+		return Files::getType($this->path($path)) === File::TYPE_FILE;
 	}
 
 	public function hasLocalDir(string $path): bool
@@ -384,7 +419,13 @@ class Module extends Entity
 
 	public function hasDistFile(string $path): bool
 	{
-		return @file_exists($this->distPath($path));
+		$dist_path = $this->distPath($path);
+
+		if (null === $dist_path) {
+			return false;
+		}
+
+		return @file_exists($dist_path) && !is_dir($dist_path);
 	}
 
 	public function fetchFile(string $path): ?string
@@ -409,7 +450,13 @@ class Module extends Entity
 
 	public function fetchDistFile(string $path): ?string
 	{
-		return @file_get_contents($this->distPath($path)) ?: null;
+		$path = $this->distPath($path);
+
+		if (null === $path) {
+			return null;
+		}
+
+		return @file_get_contents($path) ?: null;
 	}
 
 	public function hasConfig(): bool
@@ -561,7 +608,7 @@ class Module extends Entity
 
 		$dist_path = $this->distPath($path);
 
-		if (is_dir($dist_path)) {
+		if ($dist_path && is_dir($dist_path)) {
 			foreach (scandir($dist_path) as $file) {
 				if (substr($file, 0, 1) == '.') {
 					continue;
@@ -613,12 +660,10 @@ class Module extends Entity
 		return $out;
 	}
 
-	public function delete(): bool
+	protected function beforeDelete(): void
 	{
 		$this->resetChanges();
 		$this->deleteData();
-
-		return parent::delete();
 	}
 
 	public function resetChanges(): void
@@ -731,7 +776,8 @@ class Module extends Entity
 				throw new UserException('Invalid path');
 			}
 
-			$file->validateCanRead();
+			// Don't check permissions: module files can always be accessed via /m/MODULE_NAME/FILENAME
+			// but only to logged-in users via /modules/
 			$file->serve();
 		}
 		// Serve a static file from dist path
@@ -739,7 +785,7 @@ class Module extends Entity
 			$type = $this->getFileTypeFromExtension($path);
 			$real_path = $this->distPath($path);
 
-			if (!is_file($real_path)) {
+			if (null === $real_path || !is_file($real_path)) {
 				throw new UserException('Invalid path', 404);
 			}
 
@@ -785,6 +831,12 @@ class Module extends Entity
 			}
 		}
 
+		// Don't cache pages that can only be accessed by logged-in users
+		if (isset($params['page'], $params['page']['inherited_status'])
+			&& $params['page']['inherited_status'] === Page::STATUS_PRIVATE) {
+			$params['nocache'] = true;
+		}
+
 		$ut->assignArray($params);
 		$content = $ut->fetchAndCatchErrors();
 		$type = $ut->getContentType();
@@ -821,7 +873,7 @@ class Module extends Entity
 		$ut->dumpHeaders();
 
 		if ($type === 'application/pdf') {
-			Utils::streamPDF($content);
+			(new PDF($content))->stream();
 		}
 		else {
 			// For bots
@@ -924,16 +976,12 @@ class Module extends Entity
 		$zip->close();
 	}
 
-	public function save(bool $selfcheck = true): bool
+	protected function afterSave(array $modified): void
 	{
-		$enabled_web = isset($this->_modified['enabled']) && $this->enabled && $this->web;
-		$r = parent::save($selfcheck);
-
-		if ($r && $enabled_web) {
+		// Make sure there is only one web module enabled
+		if (in_array('enabled', $modified) && $this->enabled && $this->web) {
 			DB::getInstance()->preparedQuery('UPDATE modules SET enabled = 0 WHERE web = 1 AND enabled = 1 AND name != ?;', $this->name);
 		}
-
-		return $r;
 	}
 
 	public function listSnippets(): array

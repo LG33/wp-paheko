@@ -104,6 +104,12 @@ class Accounts
 		return [$a->id => $a->label];
 	}
 
+	public function getCodeForLocalType(int $type): ?string
+	{
+		$country = DB::getInstance()->firstColumn('SELECT country FROM acc_charts WHERE id = ?;', $this->chart_id);
+		return Account::LOCAL_TYPES[$country][$type] ?? null;
+	}
+
 	public function list(?array $types = null): DynamicList
 	{
 		$columns = [
@@ -136,6 +142,7 @@ class Accounts
 			'bookmark' => [
 				'label' => 'Favori',
 			],
+			'archived' => [],
 		];
 
 		$tables = 'acc_accounts';
@@ -203,7 +210,13 @@ class Accounts
 			$where = substr($where, 0, -4) . ')';
 		}
 
-		return $where === '' ? '1' : $where;
+		$where = $where === '' ? '1' : $where;
+
+		if (isset($criterias['archived'])) {
+			$where = sprintf('(%s) AND archived = %d', $where, (int) $criterias['archived']);
+		}
+
+		return $where;
 	}
 
 	/**

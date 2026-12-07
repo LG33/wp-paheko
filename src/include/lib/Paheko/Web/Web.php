@@ -7,12 +7,15 @@ use Paheko\Entities\Files\File;
 use Paheko\Web\Render\Render;
 
 use Paheko\Files\Files;
+use Paheko\UserTemplate\Modules;
 use Paheko\DB;
 use Paheko\DynamicList;
+use Paheko\UserException;
 use Paheko\Utils;
-use Paheko\UserTemplate\Modules;
+use Paheko\ValidationException;
 
 use KD2\DB\EntityManager as EM;
+use KD2\DB\DB_Exception;
 use KD2\Security;
 
 class Web
@@ -83,19 +86,41 @@ class Web
 		return DB::getInstance()->iterate($sql);
 	}
 
+	static public function rebuildSearchIndex(): void
+	{
+		foreach (EM::getInstance(Page::class)->all('SELECT * FROM @TABLE;') as $page) {
+			$page->rebuildSearchIndex();
+		}
+	}
+
 	static public function search(string $search): array
 	{
-		$results = Files::search($search, File::CONTEXT_WEB . '%');
-
-		foreach ($results as &$result) {
-			$path = substr($result->path, strlen(File::CONTEXT_WEB) + 1);
-			$result->uri = strtok($path, '/');
-			strtok('');
+		if (strlen($search) > 100) {
+			throw new ValidationException('Recherche trop longue : maximum 100 caractères');
 		}
 
-		unset($result);
+		$db = DB::getInstance();
+		$params = [trim($search)];
 
-		return $results;
+		$query = 'SELECT docid AS id,
+			snippet(web_search, \'<mark>\', \'</mark>\', \'…\', 1, -30) AS snippet,
+			snippet(web_search, \'<mark>\', \'</mark>\', \'…\', 0, -30) AS title_snippet,
+			rank(matchinfo(web_search), 1.0, 0.9) AS points
+			FROM web_search
+			WHERE web_search MATCH ?
+			ORDER BY points DESC
+			LIMIT 0,50;';
+
+		try {
+			return $db->get($query, ...$params);
+		}
+		catch (DB_Exception $e) {
+			if (strpos($e->getMessage(), 'malformed MATCH') !== false) {
+				throw new UserException('Motif de recherche invalide', 0, $e);
+			}
+
+			throw $e;
+		}
 	}
 
 	static public function getBreadcrumbs(int $id): array
@@ -240,6 +265,11 @@ class Web
 		}
 
 		return $all;
+	}
+
+	static public function getStatusByURI(string $uri): ?int
+	{
+		return DB::getInstance()->firstColumn('SELECT inherited_status FROM web_pages WHERE uri = ?;', $uri);
 	}
 
 	static public function getByURI(string $uri): ?Page

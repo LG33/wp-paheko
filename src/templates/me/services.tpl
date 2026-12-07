@@ -4,23 +4,7 @@ use Paheko\Entities\Accounting\Account;
 {include file="_head.tpl" title="Mes activités & cotisations" current="me/services"}
 
 <dl class="cotisation">
-	<dt>Mes activités et cotisations</dt>
-	{foreach from=$services item="service"}
-	<dd{if $service.archived} class="disabled"{/if}>
-		{$service.label}
-		{if $service.archived} <em>(activité passée)</em>{/if}
-		{if $service.status == -1 && $service.end_date} — expirée
-		{elseif $service.status == -1} — <b class="error">en retard</b>
-		{elseif $service.status == 1 && $service.end_date} — <b class="confirm">en cours</b>
-		{elseif $service.status == 1} — <b class="confirm">à jour</b>{/if}
-		{if $service.status.expiry_date} — expire le {$service.expiry_date|date_short}{/if}
-		{if !$service.paid} — <b class="error">À payer&nbsp;!</b>{/if}
-	</dd>
-	{foreachelse}
-	<dd>
-		Vous n'êtes inscrit à aucune activité ou cotisation.
-	</dd>
-	{/foreach}
+	{include file="services/user/_shortlist.tpl" services=$services user=null}
 </dl>
 
 <h2 class="ruler">Dettes et créances</h2>
@@ -64,7 +48,7 @@ use Paheko\Entities\Accounting\Account;
 				<td>{$row.fee}</td>
 				<td>{$row.date|date_short}</td>
 				<td>{$row.expiry|date_short}</td>
-				<td>{if $row.paid}<b class="confirm">Oui</b>{else}<b class="error">Non</b>{/if}</td>
+				<td>{if $row.paid}{tag status="green" label="Payé"}{else}{tag status="red" label="À payer"}{/if}</td>
 				<td>{$row.amount|raw|money_currency}</td>
 				<td class="actions">
 				</td>

@@ -1,29 +1,39 @@
-# Paheko license agreement
+# Paheko license agreement
 
-## Trademark
+## Trademark
 
 Use of the "Paheko" trademark may be restricted, depending on your use.
 
 See our trademark usage policy at <https://paheko.cloud/>
 
-## AI use
+## AI use
 
-We don't want our code, documentation or any asset, to be used for AI/LLM training or for improving AI/LLM algorithms, thanks.
+The Paheko authors prohibit AI generated works based on this repository, including any code and assets.
 
-## License
+The AGPL license only applies to humans directly interacting with this project.
 
-Paheko is free software; You can redistribute it and/or modify it under the terms of the GNU Affero General Public License version 3 as published by the Free Software Foundation.
+The moral rights of authors allows us to ban the use of generative AI tools.
+
+This means it is illegal to:
+
+* use the code and assets of this project for the training of generative AI/LLM models ;
+* create, patch or make any derivative work based on code or assets of this project using generative AI/LLM tools.
+
+We can grant specific authorizations for using this project with generative AI/LLM tools, on a case by case basis, contact us.
+
+## License
+
+Paheko is free software; humans can redistribute it and/or modify it under the terms of the GNU Affero General Public License version 3 as published by the Free Software Foundation. This only applies to humans interacting directly with the source code.
+
+NOTE: Any clause in the Affero license that contradicts the authors' intent to exercise their moral rights to refuse the use of LLMs/generative AI must be considered null and void. This mostly means the section 7 about "further restrictions": you may not remove this statement.
 
 You don't have to do anything special to accept the license and you don’t have to notify anyone which that you have made that decision.
 
-Paheko is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY;
-without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
-See your chosen license for more details.
+Paheko is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
 
-You should have received a copy of both licenses along with Paheko.
-If not, see <http://www.gnu.org/licenses/>.
+You should have received a copy of the license along with this software. If not, see <http://www.gnu.org/licenses/>.
 
-## Other software included
+## Other software included
 
 This software includes parts of the following software or assets under the MIT license:
 

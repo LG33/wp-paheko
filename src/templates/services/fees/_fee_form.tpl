@@ -45,6 +45,9 @@ $types = Entities\Accounting\Account::TYPE_REVENUE;
 		{if !count($years)}
 			<p class="error block">Il n'y a aucun exercice ouvert dans la comptabilité, il n'est donc pas possible d'enregistrer les activités dans la comptabilité. Merci de commencer par <a href="{$admin_url}acc/years/new.php">créer un exercice</a>.</p>
 		{else}
+			{if $fee.id_year && !array_key_exists($fee->id_year, $years)}
+				<p class="alert block">Ce tarif est lié à un exercice qui est désormais clos, merci de sélectionner un autre exercice.</p>
+			{/if}
 		<dl>
 			<dt><label for="f_id_year">Exercice</label> <b>(obligatoire)</b></dt>
 			<dd>

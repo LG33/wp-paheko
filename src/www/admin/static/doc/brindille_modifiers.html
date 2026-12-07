@@ -550,15 +550,16 @@ Ceci n'est pas un t</code></pre>
 <h2 id="url_decode">url_decode</h2>
 <p>Décode une chaîne de texte venant d'une URL (alias de <code>rawurldecode</code> en PHP).</p>
 <h2 id="autres-filtres-de-texte">Autres filtres de texte</h2>
-<p>Les filtres suivants modifient la casse (majuscule/minuscules) d'un texte et ne fonctionneront correctement que si l'extension <code>mbstring</code> est installée sur le serveur. Sinon les lettres accentuées ne seront pas modifiées.</p>
-<p>Note : il est donc préférable d'utiliser la propriété CSS <a href="https://developer.mozilla.org/en-US/docs/Web/CSS/text-transform" rel="noreferrer noopener external" target="_blank"><code>text-transform</code></a> pour modifier la casse si l'usage n'est que pour l'affichage, et non pas pour enregistrer les données.</p>
+<p>Conseil : il est donc préférable d'utiliser la propriété CSS <a href="https://developer.mozilla.org/en-US/docs/Web/CSS/text-transform" rel="noreferrer noopener external" target="_blank"><code>text-transform</code></a> pour modifier la casse si l'usage n'est que pour l'affichage, et non pas pour enregistrer les données.</p>
 <ul>
+<li><code>char_length</code> : retourne le nombre de caractères dans un texte</li>
 <li><code>tolower</code> : transforme un texte en minuscules</li>
 <li><code>toupper</code> : transforme un texte en majuscules</li>
 <li><code>ucfirst</code> : met la première lettre du texte en majuscule</li>
 <li><code>ucwords</code> : met la première lettre de chaque mot en majuscule</li>
 <li><code>lcfirst</code> : met la première lettre du texte en minuscule</li>
 </ul>
+<p>Note pour l'auto-hébergement : les filtres suivants modifient la casse (majuscule/minuscules) d'un texte et ne fonctionneront correctement que si l'extension <code>mbstring</code> est installée sur le serveur. Sinon les lettres accentuées ne seront pas modifiées.</p>
 <h1 id="filtres-sur-les-sommes-en-devises">Filtres sur les sommes en devises</h1>
 <h2 id="money">money</h2>
 <p>Formatte une valeur de monnaie pour l'affichage.</p>

@@ -11,6 +11,20 @@ table.list.center {
     margin: 1em auto;
 }
 
+table.list.unobtrusive {
+    margin-bottom: 0;
+}
+
+table.list.unobtrusive th, table.list.unobtrusive td {
+    padding: 0.1em 0.3em;
+    border: none;
+}
+
+table.list.unobtrusive tr {
+    border: none;
+    background: none !important;
+}
+
 table.list caption {
     display: table-caption;
     text-align: center;
@@ -215,7 +229,7 @@ thead .cur [data-icon]::before {
     color: rgb(var(--gBgColor));
 }
 
-table.list .actions {
+table.list .actions, table.list .total {
     text-align: right;
 }
 

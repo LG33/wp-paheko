@@ -2,6 +2,7 @@
 namespace Paheko;
 
 use Paheko\Extensions;
+use Paheko\Users\Categories;
 use Paheko\Users\Session;
 use Paheko\Entities\Users\Category;
 
@@ -27,6 +28,8 @@ $form->runIf('save', function() use ($ext) {
 
 $module = $ext->module;
 $current_permission = $ext->restrict_section . '_' . $ext->restrict_level;
-$tpl->assign(compact('ext', 'current_permission', 'csrf_key'));
+$restrict_options = Categories::getPermissionsOptions();
+
+$tpl->assign(compact('ext', 'current_permission', 'csrf_key', 'restrict_options'));
 
 $tpl->display('config/ext/permissions.tpl');

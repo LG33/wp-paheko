@@ -18,8 +18,16 @@ use Paheko\Entities\Web\Page;
 use KD2\DB\EntityManager as EM;
 use KD2\DB\DB_Exception;
 use KD2\ZipWriter;
+use KD2\WebDAV\WOPI;
 
-use const Paheko\{FILE_STORAGE_BACKEND, FILE_STORAGE_QUOTA, FILE_STORAGE_CONFIG, FILE_VERSIONING_POLICY};
+use const Paheko\{
+	WOPI_DISCOVERY_URL,
+	SHARED_CACHE_ROOT,
+	FILE_STORAGE_BACKEND,
+	FILE_STORAGE_QUOTA,
+	FILE_STORAGE_CONFIG,
+	FILE_VERSIONING_POLICY
+};
 
 class Files
 {
@@ -213,13 +221,25 @@ class Files
 			'write'  => false,
 			'create' => false,
 			'delete' => $s->canAccess($s::SECTION_DOCUMENTS, $s::ACCESS_ADMIN),
-			'read'   => $s->canAccess($s::SECTION_DOCUMENTS, $s::ACCESS_READ),
+			'read'   => $s->canAccess($s::SECTION_DOCUMENTS, $s::ACCESS_ADMIN),
 			'share'  => false,
 			'trash'  => false,
 		];
 
 		// Not in versions
 		$p[File::CONTEXT_VERSIONS] = [
+			'mkdir'  => false,
+			'move'   => false,
+			'write'  => false,
+			'create' => false,
+			'delete' => false,
+			'read'   => false,
+			'share'  => false,
+			'trash'  => false,
+		];
+
+		// Attachments access is not allowed directly
+		$p[File::CONTEXT_ATTACHMENTS] = [
 			'mkdir'  => false,
 			'move'   => false,
 			'write'  => false,
@@ -251,28 +271,43 @@ class Files
 			throw new ValidationException('Recherche trop longue : maximum 100 caractères');
 		}
 
-		$where = '';
+		$db = DB::getInstance();
 		$params = [trim($search)];
+		$search_keys = array_flip(['snippet', 'name_snippet', 'parent_snippet', 'points']);
+		$where = '';
 
 		if (null !== $path) {
-			$where = ' AND path LIKE ?';
+			$params[] = $db->escapeLike($path) . '/%';
 			$params[] = $path;
+			$where = ' AND (f.parent LIKE ? OR f.parent = ?)';
 		}
 
-		$query = sprintf('SELECT
-			*,
-			dirname(path) AS parent,
-			REPLACE(path, \'/\', \' / \') AS breadcrumbs,
+		$query = 'SELECT f.*,
 			snippet(files_search, \'<mark>\', \'</mark>\', \'…\', 2, -30) AS snippet,
-			snippet(files_search, \'<mark>\', \'</mark>\', \'…\', 1, -30) AS title_snippet,
-			rank(matchinfo(files_search), 0, 1.0, 1.0) AS points
-			FROM files_search
+			snippet(files_search, \'<mark>\', \'</mark>\', \'…\', 1, -30) AS name_snippet,
+			snippet(files_search, \'<mark>\', \'</mark>\', \'…\', 0, -30) AS parent_snippet,
+			rank(matchinfo(files_search), 0.2, 1.0, 1.0) AS points
+			FROM files_search s
+			INNER JOIN files f ON f.rowid = s.docid
 			WHERE files_search MATCH ? %s
 			ORDER BY points DESC
-			LIMIT 0,50;', $where);
+			LIMIT 0,50;';
+
+		$query = sprintf($query, $where);
 
 		try {
-			return DB::getInstance()->get($query, ...$params);
+			$out = [];
+
+			foreach ($db->iterate($query, ...$params) as $row) {
+				$row = (array)$row;
+				$file = new File;
+				$file->load(array_diff_key($row, $search_keys));
+				$result = array_intersect_key($row, $search_keys);
+				$result['breadcrumbs'] = preg_replace(';(?<!<)/;', ' / ', $result['parent_snippet']);
+				$out[] = compact('file', 'result');
+			}
+
+			return $out;
 		}
 		catch (DB_Exception $e) {
 			if (strpos($e->getMessage(), 'malformed MATCH') !== false) {
@@ -714,12 +749,9 @@ class Files
 		File::validateFileName($name);
 		File::validatePath($parent);
 
-		File::validateCanHTML($name, $parent, $session);
-
 		$target = $parent . '/' . $name;
 
 		self::ensureDirectoryExists($parent);
-		$finfo = \finfo_open(\FILEINFO_MIME_TYPE);
 
 		$file = self::get($target);
 
@@ -728,6 +760,7 @@ class Files
 			$file->set('path', $target);
 			$file->set('parent', $parent);
 			$file->set('name', $name);
+			$file->set('mime', 'text/plain');
 		}
 
 		if (isset($source['pointer'])) {
@@ -737,28 +770,19 @@ class Files
 
 			$file->set('size', ftell($source['pointer']));
 			fseek($source['pointer'], 0, SEEK_SET);
-			$file->set('mime', mime_content_type($source['pointer']));
 		}
 		elseif (isset($source['path'])) {
-			$file->set('mime', finfo_file($finfo, $source['path']));
 			$file->set('size', filesize($source['path']));
 			$file->set('modified', new \DateTime('@' . filemtime($source['path'])));
 		}
 		elseif (isset($source['content'])) {
 			$file->set('size', strlen($source['content']));
-			$file->set('mime', finfo_buffer($finfo, $source['content']));
 		}
 		else {
 			$file->set('size', 0);
-			$file->set('mime', 'text/plain');
 		}
 
 		$file->set('image', in_array($file->mime, $file::IMAGE_TYPES));
-
-		// Force empty files as text/plain
-		if ($file->mime == 'application/x-empty' && !$file->size) {
-			$file->set('mime', 'text/plain');
-		}
 
 		return $file;
 	}
@@ -881,7 +905,16 @@ class Files
 		// Then create files
 		foreach ($files as $file) {
 			$name = File::filterName($file['name']);
-			$out[] = self::createFromPath($parent . '/' . $name, $file['tmp_name'], $session);
+			try {
+				$out[] = self::createFromPath($parent . '/' . $name, $file['tmp_name'], $session);
+			}
+			catch (\LogicException $e) {
+				if ($e->getCode() === 429) {
+					throw new UserException('Un fichier ne peut écraser un répertoire : ' . $name);
+				}
+
+				throw $e;
+			}
 		}
 
 		return $out;
@@ -1168,5 +1201,53 @@ class Files
 		}
 
 		return 'document';
+	}
+
+	static public function getWOPIDiscoveryCachePath(): ?string
+	{
+		if (!WOPI_DISCOVERY_URL) {
+			return null;
+		}
+
+		Utils::safe_mkdir(SHARED_CACHE_ROOT, null, true);
+		$path = sprintf('%s/wopi_%s.json', SHARED_CACHE_ROOT, md5(WOPI_DISCOVERY_URL));
+
+		// We are caching discovery for 15 days, there is no need to request the server all the time
+		if (file_exists($path) && filemtime($path) >= 3600*24*15) {
+			return $path;
+		}
+
+		try {
+			$data = WOPI::discover(WOPI_DISCOVERY_URL);
+		}
+		catch (\RuntimeException $e) {
+			return null;
+		}
+
+		if (!isset($data['extensions'], $data['mimetypes'])
+			|| !is_array($data['extensions'])
+			|| !is_array($data['mimetypes'])) {
+			throw new \LogicException('Malformed WOPI cache');
+		}
+
+		file_put_contents($path, json_encode($data));
+		return $path;
+	}
+
+	static public function getWOPIDiscovery(): ?array
+	{
+		static $data = null;
+
+		if (null === $data) {
+			$path = self::getWOPIDiscoveryCachePath();
+
+			if (null === $path) {
+				return null;
+			}
+
+			$data = json_decode(file_get_contents($path), true);
+		}
+
+		return $data;
 	}
 }

@@ -176,7 +176,10 @@ class Import
 
 		$db = DB::getInstance();
 		$db->begin();
-		Log::add(Log::MESSAGE, ['message' => 'Import d\'écritures comptables'], $user_id);
+
+		if (!$o->dry_run) {
+			Log::add(Log::MESSAGE, ['message' => 'Import d\'écritures comptables'], $user_id);
+		}
 
 		$accounts = $year->accounts();
 		$transaction = null;
@@ -252,15 +255,15 @@ class Import
 						$transaction = Transactions::get((int)$row_id);
 
 						if (!$transaction) {
-							throw new UserException(sprintf('l\'écriture #%d est introuvable', $row_id));
+							throw new UserException(sprintf('l\'écriture n°%d est introuvable', $row_id));
 						}
 
 						if ($transaction->id_year != $year->id()) {
-							throw new UserException(sprintf('l\'écriture #%d appartient à un autre exercice', $row_id));
+							throw new UserException(sprintf('l\'écriture n°%d appartient à un autre exercice', $row_id));
 						}
 
 						if ($transaction->isLocked()) {
-							throw new UserException(sprintf('l\'écriture #%d est validée et ne peut être modifiée', $row_id));
+							throw new UserException(sprintf('l\'écriture n°%d est validée et ne peut être modifiée', $row_id));
 						}
 
 						if ($type !== Export::SIMPLE) {
@@ -287,7 +290,7 @@ class Import
 					// Remove empty values
 					$fields = array_filter($fields);
 
-					$transaction->importForm($fields);
+					$transaction->import($fields);
 
 					// Don't consider notes field as changed if it only removes line breaks (eg. conversion to CSV removed line breaks)
 					if ($transaction->isModified('notes')
@@ -352,13 +355,13 @@ class Import
 					$l1 = $transaction->getCreditLine() ?? new Line;
 					$l2 = $transaction->getDebitLine() ?? new Line;
 
-					$l1->importForm($data + [
+					$l1->import($data + [
 						'credit'     => $row->amount,
 						'debit'      => 0,
 						'id_account' => $credit_account,
 					]);
 
-					$l2->importForm($data + [
+					$l2->import($data + [
 						'credit'     => 0,
 						'debit'      => $row->amount,
 						'id_account' => $debit_account,
@@ -414,7 +417,7 @@ class Import
 					];
 
 					$line = new Line;
-					$line->importForm($data);
+					$line->import($data);
 
 					if (!$line->credit && !$line->debit) {
 						continue;
@@ -432,6 +435,7 @@ class Import
 		}
 		catch (UserException $e) {
 			$db->rollback();
+
 			$l -= 1; // Decrement line number, as when we reach this, it has been incremented?
 			$e->setMessage(sprintf('Erreur sur la ligne %d : %s', $l, $e->getMessage()));
 

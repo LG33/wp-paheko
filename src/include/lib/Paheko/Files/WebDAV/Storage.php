@@ -40,7 +40,7 @@ class Storage extends AbstractStorage
 
 		$access = Files::listReadAccessContexts($this->session);
 
-		$this->cache = ['' => Files::get('')];
+		$this->cache = ['' => Files::get(null)];
 
 		foreach ($access as $context => $name) {
 			$this->cache[$context] = Files::get($context);
@@ -52,14 +52,27 @@ class Storage extends AbstractStorage
 	{
 		$this->populateRootCache();
 
-		$uri = $uri ?: null;
+		$uri = $uri ?: '';
 
 		if (!isset($this->cache[$uri])) {
-			$this->cache[$uri] = Files::get($uri);
+			$file = Files::get($uri);
 
-			if (!$this->cache[$uri]) {
+			if (!$file) {
 				return null;
 			}
+
+			// Don't allow access to extensions files from WebDAV,
+			// only extensions can manage them
+			// (TODO: allow access using WebDAV, but only from the extension code)
+			if ($file->context() === $file::CONTEXT_EXTENSIONS) {
+				return null;
+			}
+
+			if (null !== $this->session && !$file->canRead($this->session)) {
+				throw new WebDAV_Exception('Vous n\'avez pas accès à ce chemin', 403);
+			}
+
+			$this->cache[$uri] = $file;
 		}
 
 		return $this->cache[$uri];
@@ -85,11 +98,16 @@ class Storage extends AbstractStorage
 			return null;
 		}
 
-		if ($file->type != $file::TYPE_DIRECTORY) {
+		if ($file->type !== $file::TYPE_DIRECTORY) {
 			return;
 		}
 
 		foreach (Files::list($uri) as $file) {
+			// Don't list files you don't have access to
+			if (null !== $this->session && !$file->canRead($this->session)) {
+				continue;
+			}
+
 			$path = $uri . '/' . $file->name;
 			$this->cache[$path] = $file;
 			yield $file->name => null;
@@ -197,7 +215,7 @@ class Storage extends AbstractStorage
 				return $file->md5 ?? null;
 			// NextCloud stuff
 			case NextCloud::PROP_NC_HAS_PREVIEW:
-				return $file->image ? 'true' : 'false';
+				return $file->hasThumbnail() ? 'true' : 'false';
 			case NextCloud::PROP_NC_IS_ENCRYPTED:
 				return 'false';
 			case NextCloud::PROP_OC_SHARETYPES:
@@ -228,8 +246,15 @@ class Storage extends AbstractStorage
 					NextCloud::PERM_RENAME => $file->canRename($this->session),
 					NextCloud::PERM_MOVE => $file->canRename($this->session),
 					NextCloud::PERM_CREATE_FILES_DIRS => $file->canCreateHere($this->session),
+					NextCloud::PERM_SHARE => $file->canShare($this->session),
 				];
 
+				if (array_key_exists(NextCloud::PERM_SHARE, $permissions)
+					&& $file->isShared()) {
+					$permissions[NextCloud::PERM_SHARED] = true;
+				}
+
+				// Remove falsy values
 				$permissions = array_filter($permissions, fn($a) => $a);
 				return implode('', array_keys($permissions));
 			case 'DAV::quota-available-bytes':
@@ -238,6 +263,12 @@ class Storage extends AbstractStorage
 				return Files::getUsedQuota();
 			case NextCloud::PROP_OC_SIZE:
 				return $file->getRecursiveSize();
+			case WOPI::PROP_FILE_URI:
+				return $file->getWOPIFileURL();
+			case WOPI::PROP_TOKEN_TTL:
+				return $file->getWOPITokenTTL();
+			case WOPI::PROP_TOKEN:
+				return $file->createWopiToken(!$file->canWrite($this->session), $this->session::getUserId());
 			default:
 				break;
 		}
@@ -380,11 +411,16 @@ class Storage extends AbstractStorage
 			throw new WebDAV_Exception('File not found', 404);
 		}
 
-		if (!$source->canMoveTo($destination, $this->session)) {
-			throw new WebDAV_Exception('Vous n\'avez pas l\'autorisation de déplacer ce fichier', 403);
+		if ($move) {
+			if (!$source->canMoveTo($destination, $this->session)) {
+				throw new WebDAV_Exception('Vous n\'avez pas l\'autorisation de déplacer ce fichier', 403);
+			}
 		}
+		else {
+			if (!$source->canCopyTo($destination, $this->session)) {
+				throw new WebDAV_Exception('Vous n\'avez pas l\'autorisation de copier ce fichier à cet endroit', 403);
+			}
 
-		if (!$move) {
 			if ($source->size > Files::getRemainingQuota()) {
 				throw new WebDAV_Exception('Your quota is exhausted', 403);
 			}

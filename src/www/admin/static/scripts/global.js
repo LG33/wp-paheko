@@ -662,7 +662,14 @@
 
 		var span = document.createElement('span');
 		span.className = 'label';
-		span.innerHTML = '<input type="hidden" name="' + name + '[' + value + ']" value="' + label + '" />' + label;
+
+		var input = document.createElement('input');
+		input.type = 'hidden';
+		input.name = name + '[' + value + ']';
+		input.value = label;
+
+		span.appendChild(input);
+		span.appendChild(document.createTextNode(label));
 
 		// Add delete button
 		if (can_delete == 1) {
@@ -670,7 +677,9 @@
 			btn.className = 'icn-btn';
 			btn.type = 'button';
 			btn.setAttribute('data-icon', '✘');
-			btn.onclick = () => span.parentNode.removeChild(span);
+			btn.onclick = () => span.parentNode.removeChild(span) && i.firstChild.focus();
+			// Space to be consistent with HTML generated code
+			span.appendChild(document.createTextNode(' '));
 			span.appendChild(btn);
 		}
 
@@ -680,7 +689,7 @@
 
 		i.appendChild(span);
 		g.closeDialog();
-		i.firstChild.focus();
+		window.setTimeout(() => i.firstChild.focus(), 500);
 	};
 
 	g.formatMoney = (v, html) => {
@@ -830,7 +839,11 @@
 		var multiples = $('form .input-list span button');
 
 		multiples.forEach((btn) => {
-			btn.onclick = () => btn.parentNode.parentNode.removeChild(btn.parentNode);
+			btn.onclick = () => {
+				var root = btn.parentNode.parentNode;
+				root.firstChild.focus();
+				root.removeChild(btn.parentNode);
+			};
 		});
 
 		// Open links in dialog
@@ -1126,6 +1139,24 @@
 		if ($('[data-upload-url]').length) {
 			g.script('scripts/file_drag.js');
 		}
+	});
+
+	g.onload(() => {
+		// Replace encrypted IPs with normal IP
+		document.querySelectorAll('a.identicon[data-encrypted-ip]').forEach(a => {
+			a.onclick = () => {
+				fetch(a.href).then(r => r.json()).then(r => {
+					document.querySelectorAll('a.identicon[data-encrypted-ip]').forEach(e => {
+						if (e.dataset.encryptedIp !== a.dataset.encryptedIp) {
+							return;
+						}
+
+						e.replaceWith(document.createTextNode(r.ip));
+					})
+				});
+				return false;
+			};
+		});
 	});
 
 	// Add support for accesskeys, even if web browser doesn't support it, or has a weird keys combination

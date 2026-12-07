@@ -2,11 +2,7 @@
 
 {form_errors}
 
-<form method="{$method}" action="{$self_url_no_qs}" data-focus="1">
-
-{if $step > 1}
-	{$data|html_hidden_inputs|raw}
-{/if}
+<form method="post" action="" data-focus="1">
 
 {if $step === 1}
 	<div class="alert block">
@@ -55,23 +51,27 @@
 		{foreach from=$charts_per_country key="country" item="charts"}
 		<dl class="charts-{$country} hidden">
 			{foreach from=$charts key="code" item="name"}
-				{input type="radio-btn" name="chart" value=$code label=$name required=true}
+				{input type="radio-btn" name="chart" value=$code label=$name required=true default=$selected_chart_code}
 			{/foreach}
-			{if isset($user_charts[$country])}
-				<dt>Plan comptable personnalisé</dt>
-				{foreach from=$user_charts[$country] key="id" item="name"}
-					{input type="radio-btn" name="chart" value=$id label=$name required=true}
-				{/foreach}
-			{/if}
 		</dl>
 		{/foreach}
 		<p class="help">Besoin de créer votre propre plan comptable ? {link href="!acc/charts/" label="Cliquez ici pour importer ou créer un plan comptable personnalisé."}</p>
 	</fieldset>
 
+	<div class="help block hidden community-chart">
+		<h3>Plan comptable communautaire</h3>
+		<p>Ce plan comptable a été ajouté par la communauté. Nous ne pouvons pas garantir sa conformité avec la dernière réglementation en vigueur.</p>
+		<p>Il est conseillé de vérifier qu'il est à jour et de nous signaler si vous constatez des incohérences.</p>
+	</div>
+
 	<p class="submit hidden">
 		{linkbutton label="Retour" shape="left" href=$back_url}
 		{button type="submit" name="step" value="3" label="Étape suivante" shape="right" class="main"}
 	</p>
+
+	<script type="text/javascript">
+	var official_charts = {$official_charts|json_encode|raw};
+	</script>
 
 {elseif $step === 3}
 
@@ -85,7 +85,7 @@
 
 	<fieldset>
 		<legend>Indiquer ici la liste des comptes bancaires</legend>
-		<table class="auto list">
+		<table class="auto list" id="accounts-list">
 			<thead>
 				<tr>
 					<th scope="col">Nom du compte</th>
@@ -97,7 +97,7 @@
 				{foreach from=$accounts item="account"}
 				<tr>
 					<th scope="row">{input type="text" name="accounts[label][]" default=$account.label required=false}</th>
-					<td>{input type="money" name="accounts[balance][]" default=$account.balance required=false}</td>
+					<td>{input type="money" name="accounts[balance][]" default=$account.balance|money_int required=false}</td>
 					<td class="actions">{button label="Enlever" title="Enlever la ligne" shape="minus" min="2" name="remove_line"}</td>
 				</tr>
 				{/foreach}

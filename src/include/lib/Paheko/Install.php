@@ -184,9 +184,7 @@ class Install
 
 	static public function installFromForm(?array $source = null): void
 	{
-		if (null === $source) {
-			$source = $_POST;
-		}
+		$source ??= $_POST;
 
 		self::assert(isset($source['name']) && trim($source['name']) !== '', 'Le nom de l\'association n\'est pas renseigné');
 
@@ -207,7 +205,7 @@ class Install
 		}
 
 		try {
-			self::install($source['country'], $source['name'], $source['user_name'], $source['user_email'], $source['password']);
+			self::install($source['country'] ?? 'FR', $source['name'], $source['user_name'], $source['user_email'], $source['password']);
 			self::ping();
 		}
 		catch (\Exception $e) {
@@ -238,7 +236,7 @@ class Install
 
 		file_put_contents(SHARED_CACHE_ROOT . '/version', paheko_version());
 
-		$currency = $country_code == 'CH' ? 'CHF' : '€';
+		$currency = $country_code === 'CH' ? 'CHF' : 'EUR';
 
 		// Configuration de base
 		$config = Config::getInstance();
@@ -262,8 +260,8 @@ class Install
 		// Create default category for common users
 		$cat = new Category;
 		$cat->setAllPermissions(Session::ACCESS_NONE);
-		$cat->importForm([
-			'name' => 'Membres actifs',
+		$cat->import([
+			'name'         => 'Membres actifs',
 			'perm_connect' => Session::ACCESS_READ,
 		]);
 		$cat->save();
@@ -272,8 +270,8 @@ class Install
 
 		// Create default category for ancient users
 		$cat = new Category;
-		$cat->importForm([
-			'name' => 'Anciens membres',
+		$cat->import([
+			'name'   => 'Anciens membres',
 			'hidden' => 1,
 		]);
 		$cat->setAllPermissions(Session::ACCESS_NONE);
@@ -281,7 +279,7 @@ class Install
 
 		// Create default category for admins
 		$cat = new Category;
-		$cat->importForm([
+		$cat->import([
 			'name' => 'Administrateurs',
 		]);
 		$cat->setAllPermissions(Session::ACCESS_ADMIN);
@@ -290,11 +288,11 @@ class Install
 		// Create first user
 		$user = new User;
 		$user->set('id_category', $cat->id());
-		$user->importForm([
-			'numero'      => 1,
-			'nom'         => $user_name,
-			'email'       => $user_email,
-			'pays'        => 'FR',
+		$user->import([
+			'numero' => 1,
+			'nom'    => $user_name,
+			'email'  => $user_email,
+			'pays'   => 'FR',
 		]);
 
 		$user->setNewPassword([
@@ -472,7 +470,7 @@ class Install
 
 		// Make sure we reset the cached file, or the changes might take a few seconds to be reloaded
 		if (function_exists('opcache_reset')) {
-			opcache_reset();
+			@opcache_reset();
 		}
 	}
 

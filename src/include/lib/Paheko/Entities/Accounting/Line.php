@@ -2,6 +2,7 @@
 
 namespace Paheko\Entities\Accounting;
 
+use Paheko\Config;
 use Paheko\DB;
 use Paheko\Entity;
 use Paheko\ValidationException;
@@ -25,8 +26,20 @@ class Line extends Entity
 	protected ?int $id_letter = null;
 	protected int $status = 0;
 
+	const FORM_PROPERTIES = [
+		'credit',
+		'debit',
+		'reference',
+		'label',
+		'id_project',
+		'id_account',
+		'reconciled',
+	];
+
 	// Moved from transaction
 	const STATUS_DEPOSITED = 4;
+
+	const STATUS_IGNORED = 8;
 
 	static public function create(int $id_account, int $credit, int $debit, ?string $label = null, ?string $reference = null): Line
 	{
@@ -50,7 +63,7 @@ class Line extends Entity
 				throw new UserException($e->getMessage(), 0, $e);
 			}
 		}
-		elseif ($key == 'id_project' && $value == 0) {
+		elseif ($key === 'id_project' && $value == 0) {
 			$value = null;
 		}
 
@@ -107,5 +120,33 @@ class Line extends Entity
 	public function isDeposited(): bool
 	{
 		return $this->hasStatus(self::STATUS_DEPOSITED);
+	}
+
+	/**
+	 * Only set id_project if Config::$analytical_mandatory allows it
+	 */
+	public function setProjectId(?int $id, ?bool $is_charge_or_product = null): void
+	{
+		static $charge_product_accounts = [];
+
+		if (null === $id) {
+			$this->set('id_project', null);
+			return;
+		}
+
+		$config = Config::getInstance();
+
+		if (!$config->analytical_mandatory) {
+			if (null === $is_charge_or_product) {
+				$charge_product_accounts[$this->id_account] ??= DB::getInstance()->test('acc_accounts', 'id = ? AND (position = ? OR position = ?)', $this->id_account, Account::EXPENSE, Account::REVENUE);
+				$is_charge_or_product = $charge_product_accounts[$this->id_account];
+			}
+
+			if (!$is_charge_or_product) {
+				return;
+			}
+		}
+
+		$this->set('id_project', $id);
 	}
 }

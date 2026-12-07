@@ -6,9 +6,10 @@ use Paheko\Log;
 use Paheko\Files\Files;
 use Paheko\Entities\Files\File;
 
-use KD2\SMTP;
 use KD2\Graphics\Image;
+use KD2\HTTP\URL;
 use KD2\I18N\TimeZones;
+use KD2\SMTP;
 
 class Config extends Entity
 {
@@ -119,9 +120,12 @@ class Config extends Entity
 
 	protected string $org_name;
 	protected ?string $org_infos = null;
+	protected ?string $org_business_number = null;
 	protected string $org_email;
 	protected ?string $org_address = null;
 	protected ?string $org_address_public = null;
+	protected ?string $org_post_code = null;
+	protected ?string $org_city = null;
 	protected ?string $org_phone = null;
 	protected ?string $org_web = null;
 
@@ -208,9 +212,9 @@ class Config extends Entity
 		$this->files = array_map(fn($a) => null, self::FILES);
 	}
 
-	public function save(bool $selfcheck = true): bool
+	public function save(bool $selfcheck = true, bool $ignore = false): bool
 	{
-		if (!count($this->_modified)) {
+		if (!$this->isModified()) {
 			return true;
 		}
 
@@ -249,18 +253,6 @@ class Config extends Entity
 	{
 		$source ??= $_POST;
 
-		if (!empty($source['show_parent_column_present']) && empty($source['show_parent_column'])) {
-			$source['show_parent_column'] = false;
-		}
-
-		if (!empty($source['show_has_children_column_present']) && empty($source['show_has_children_column'])) {
-			$source['show_has_children_column'] = false;
-		}
-
-		if (!empty($source['show_category_in_list_present'])) {
-			$source['show_category_in_list'] = boolval($source['show_category_in_list'] ?? false);
-		}
-
 		// N'enregistrer les couleurs que si ce ne sont pas les couleurs par défaut
 		if (isset($source['color1'], $source['color2'])
 			&& ($source['color1'] == ADMIN_COLOR1 && $source['color2'] == ADMIN_COLOR2))
@@ -269,15 +261,32 @@ class Config extends Entity
 			$source['color2'] = null;
 		}
 
+		if (isset($source['org_business_number'])) {
+			$source['org_business_number'] = Utils::normalizeBusinessNumber($source['country'] ?? $this->country, $source['org_business_number']);
+		}
+
 		parent::importForm($source);
+	}
+
+	public function selfCheckFiles(): void
+	{
+		// Files
+		$this->assert(count($this->files) == count(self::FILES));
+
+		foreach ($this->files as $key => $value) {
+			$this->assert(array_key_exists($key, self::FILES));
+			$this->assert(is_int($value) || is_null($value));
+		}
 	}
 
 	public function selfCheck(): void
 	{
 		$this->assert(trim($this->org_name) != '', 'Le nom de l\'association ne peut rester vide.');
-		$this->assert(trim($this->currency) != '', 'La monnaie ne peut rester vide.');
-		$this->assert(trim($this->country) != '' && Utils::getCountryName($this->country), 'Le pays ne peut rester vide.');
-		$this->assert(!isset($this->org_web) || Utils::validateURL($this->org_web), 'L\'adresse URL du site web est invalide.');
+		$this->assert(trim($this->currency) != '', 'La devise ne peut rester vide.');
+		$this->assert(preg_match('/^[A-Z]{3}$/', $this->currency), 'La devise doit comporter 3 lettres majuscules.');
+		$this->assert(trim($this->country) !== '', 'Le pays ne peut rester vide.');
+		$this->assert(strlen($this->country) === 2 && Utils::getCountryName($this->country), 'Pays invalide ou inconnu.');
+		$this->assert(!isset($this->org_web) || URL::isValidURL($this->org_web), 'L\'adresse URL du site web est invalide.');
 		$this->assert(trim($this->org_email) != '' && SMTP::checkEmailIsValid($this->org_email, false), 'L\'adresse e-mail de l\'association est  invalide.');
 
 		$this->assert($this->log_retention >= 0, 'La durée de rétention doit être égale ou supérieur à zéro.');
@@ -289,13 +298,7 @@ class Config extends Entity
 			'Fréquence de sauvegarde invalide');
 		$this->assert(is_null($this->backup_limit) || ($this->backup_limit >= 0 && $this->backup_limit <= 50), 'Nombre de sauvegardes invalide. Le maximum est de 50 sauvegardes.');
 
-		// Files
-		$this->assert(count($this->files) == count(self::FILES));
-
-		foreach ($this->files as $key => $value) {
-			$this->assert(array_key_exists($key, self::FILES));
-			$this->assert(is_int($value) || is_null($value));
-		}
+		$this->selfCheckFiles();
 
 		$db = DB::getInstance();
 		$this->assert($db->test('users_categories', 'id = ?', $this->default_category), 'Catégorie de membres inconnue');
@@ -309,11 +312,17 @@ class Config extends Entity
 
 		$this->assert(!isset($this->color1) || preg_match('/^#[a-f0-9]{6}$/i', $this->color1));
 		$this->assert(!isset($this->color2) || preg_match('/^#[a-f0-9]{6}$/i', $this->color2));
+
+		if (isset($this->org_business_number) && $this->isModified('org_business_number')) {
+			$this->assert(
+				Utils::verifyBusinessNumber($this->country, $this->org_business_number),
+				$this->getBusinessNumberFieldName() . ' : numéro invalide');
+		}
 	}
 
 	public function getSiteURL(): ?string
 	{
-		if ($this->site_disabled && $this->org_web) {
+		if ($this->org_web) {
 			return $this->org_web;
 		}
 		elseif ($this->site_disabled) {
@@ -321,6 +330,41 @@ class Config extends Entity
 		}
 
 		return WWW_URL;
+	}
+
+	public function getBusinessNumberFieldName(bool $real_name = false): string
+	{
+		if ($this->country === 'FR') {
+			if ($real_name && $this->org_business_number && strlen($this->org_business_number) === 9) {
+				return 'Numéro SIREN';
+			}
+			elseif ($real_name && $this->org_business_number) {
+				return 'Numéro SIRET';
+			}
+			else {
+				return 'Numéro SIREN ou SIRET';
+			}
+		}
+		elseif ($this->country === 'BE') {
+			return 'Numéro BCE';
+		}
+		elseif ($this->country === 'CH') {
+			return 'Numéro IDE';
+		}
+		else {
+			return 'Numéro d\'identification d\'entreprise';
+		}
+	}
+
+	public function getCurrencySymbol(): string
+	{
+		$currency = $this->currency;
+
+		if ($currency === 'EUR') {
+			$currency = '€';
+		}
+
+		return $currency;
 	}
 
 	public function file(string $key): ?File
@@ -450,5 +494,17 @@ class Config extends Entity
 		$this->set('files', $files);
 
 		return $f;
+	}
+
+	public function getFullAddress(): ?string
+	{
+		if (!isset($this->org_address, $this->org_post_code, $this->org_city)) {
+			return null;
+		}
+
+		$out = $this->org_address ?? '';
+		$out .= "\n" . ($this->org_post_code ?? '');
+		$out .= ' ' . ($this->org_city ?? '');
+		return trim($out);
 	}
 }

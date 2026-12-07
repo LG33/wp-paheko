@@ -84,7 +84,7 @@ curl https://test:abcd@paheko.monasso.tld/api/sql/ -F sql='SELECT * FROM users L
 
 ### download (GET)
 
-Télécharger la base de données complète. Renvoie directement le fichier SQLite de la base de données.
+Télécharger la base de données complète. Renvoie directement le fichier SQLite de la base de données, comme une sauvegarde. Celui-ci contient **toutes** les données de l'association, y compris les mots de passe chiffrés des membres.
 
 Exemple :
 
@@ -248,6 +248,8 @@ echo 'numero,nom' > membres.csv
 echo '42,"Nouveau nom"' >> membres.csv
 curl https://test:abcd@monpaheko.tld/api/user/import -T membres.csv
 ```
+
+**Attention :** pour des raisons de sécurité, les membres faisant partie d'une catégorie ayant accès à la gestion des membres en administration ou à la configuration ne peuvent être modifiés par l'import depuis l'API.
 
 #### Paramètres
 
@@ -498,13 +500,13 @@ Les champs à spécifier pour créer ou modifier une écriture sont les suivants
 * `label` : libellé de l'écriture
 * `date` (format YYYY-MM-DD)
 * `type` peut être un type d'écriture simplifié (2 lignes) : `EXPENSE` (dépense), `REVENUE` (recette), `TRANSFER` (virement), `DEBT` (dette), `CREDIT` (créance), ou `ADVANCED` pour une écriture multi-ligne
-* `amount` (uniquement pour les écritures simplifiées) : contient le montant de l'écriture
+* `amount` (uniquement pour les écritures simplifiées) : contient le montant de l'écriture (sous la forme décimale, eg. `10,42`, max. 2 décimales)
 * `credit` (uniquement pour les écritures simplifiées) : contient le numéro du compte porté au crédit
 * `debit` (uniquement pour les écritures simplifiées) : contient le numéro du compte porté au débit
 * `lines` (pour les écritures multi-lignes) : un tableau dont chaque ligne doit contenir :
   * `account` (numéro du compte) ou `id_account` (ID unique du compte)
-  * `credit` : montant à inscrire au crédit (doit être zéro ou non renseigné si `debit` est renseigné, et vice-versa)
-  * `debit` : montant à inscrire au débit
+  * `credit` : montant à inscrire au crédit (doit être zéro ou non renseigné si `debit` est renseigné, et vice-versa) (valeur décimale)
+  * `debit` : montant à inscrire au débit (valeur décimale)
   * `label` (facultatif) : libellé de la ligne
   * `reference` (facultatif) : référence de la ligne (aussi appelé référence du paiement pour les écritures simplifiées)
   * `id_project` : ID unique du projet à affecter
@@ -522,5 +524,5 @@ Champs optionnels :
 Exemple :
 
 ```
-curl -F 'id_year=12' -F 'label=Test' -F 'date=01/02/2022' -F 'type=EXPENSE' -F 'amount=42' -F 'debit=512A' -F 'credit=601' …
+curl -F 'id_year=12' -F 'label=Test' -F 'date=01/02/2022' -F 'type=EXPENSE' -F 'amount=42' -F 'credit=512A' -F 'debit=601' …
 ```

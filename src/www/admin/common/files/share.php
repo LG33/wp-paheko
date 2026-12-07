@@ -5,10 +5,11 @@ use Paheko\Entities\Files\Share;
 use Paheko\Files\Files;
 use Paheko\Files\Shares;
 use Paheko\Users\Session;
+use KD2\Form;
 
 require __DIR__ . '/../../_inc.php';
 
-$file = Files::getByHashID(qg('h'));
+$file = Files::getByHashID(Form::getQueryString('h') ?? '');
 
 if (!$file) {
 	throw new UserException('Fichier inconnu', 404);
@@ -22,14 +23,14 @@ $csrf_key = 'file_share_' . $file->hash_id;
 $share = null;
 
 $form->runIf('share', function () use ($file) {
-	$share = Shares::create($file, Session::getInstance(), (int)f('option'), (int)f('ttl'), f('password'));
+	$share = Shares::create($file, Session::getInstance(), Form::getPostInt('option') ?? 0, Form::getPostInt('ttl') ?? 0, Form::getPostString('password'));
 	$share->save();
 	Utils::redirect(sprintf('!common/files/share.php?h=%s&s=%s', $file->hash_id, $share->hash_id));
 }, $csrf_key);
 
 
-if (!empty($_GET['s'])) {
-	$share = Shares::getByHashID($_GET['s']);
+if ($s = Form::getQueryString('s')) {
+	$share = Shares::getByHashID($s);
 }
 
 $ttl_options = Share::TTL_OPTIONS;

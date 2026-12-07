@@ -17,6 +17,7 @@ use Paheko\Files\Conversion;
 use Paheko\Files\Files;
 
 use KD2\Form;
+use KD2\Office\Calendar;
 
 use const Paheko\{ADMIN_URL, BASE_URL, LOCAL_ADDRESSES_ROOT};
 
@@ -36,8 +37,10 @@ class CommonFunctions
 		'delete_form',
 		'edit_user_field',
 		'user_field',
+		'tabitem',
 		'tag',
 		'dropdown',
+		'calendar',
 	];
 
 	static protected function getIconFromShape(string $shape): string
@@ -113,9 +116,14 @@ class CommonFunctions
 					$attributes['accept'] .= ',.xls,.XLS,application/vnd.ms-excel';
 				}
 			}
-			elseif (isset($attributes['accept']) && $attributes['accept'] === 'image') {
+			elseif ($accept === 'image' || $accept === 'image+svg') {
 				$attributes['accept'] = '.jpg,.JPG,.JPEG,.jpeg,.webp,.WEBP,.gif,.GIF,.png,.PNG,.svg,image/svg+xml,image/png,image/gif,image/jpeg,image/webp';
 				$help = ($help ?? '') . PHP_EOL . 'Format accepté : images';
+
+				if ($accept === 'image+svg') {
+					$attributes['accept'] .= ',.svg,.SVG,image/svg+xml';
+					$help .= ' et SVG';
+				}
 			}
 		}
 
@@ -364,6 +372,10 @@ class CommonFunctions
 					$_value = $_value['label'];
 				}
 
+				if (!is_scalar($_value)) {
+					throw new TemplateException(sprintf('Item "%s" in "options" parameter is not a scalar value', $_key));
+				}
+
 				$input .= sprintf('<option value="%s"%s>%s</option>', htmlspecialchars($_key), $selected ? ' selected="selected"' : '', htmlspecialchars((string)$_value));
 			}
 
@@ -390,7 +402,7 @@ class CommonFunctions
 					$input .= sprintf('<optgroup label="%s">', htmlspecialchars((string)$suboptions['label']));
 
 					foreach ($suboptions['options'] as $_key => $_value) {
-						$input .= sprintf('<option value="%s"%s>%s</option>', $_key, $current_value == $_key ? ' selected="selected"' : '', htmlspecialchars((string)$_value));
+						$input .= sprintf('<option value="%s"%s>%s</option>', htmlspecialchars($_key), $current_value == $_key ? ' selected="selected"' : '', htmlspecialchars((string)$_value));
 					}
 
 					$input .= '</optgroup>';
@@ -400,14 +412,14 @@ class CommonFunctions
 					$input .= sprintf('<optgroup label="%s">', htmlspecialchars((string)$optgroup));
 
 					foreach ($suboptions as $_key => $_value) {
-						$input .= sprintf('<option value="%s"%s>%s</option>', $_key, $current_value == $_key ? ' selected="selected"' : '', htmlspecialchars((string)$_value));
+						$input .= sprintf('<option value="%s"%s>%s</option>', htmlspecialchars($_key), $current_value == $_key ? ' selected="selected"' : '', htmlspecialchars((string)$_value));
 					}
 
 					$input .= '</optgroup>';
 				}
 				// Accept ['key1' => 'option 1']
 				else {
-					$input .= sprintf('<option value="%s"%s>%s</option>', $optgroup, $current_value == $optgroup ? ' selected="selected"' : '', htmlspecialchars((string)$suboptions));
+					$input .= sprintf('<option value="%s"%s>%s</option>', htmlspecialchars($optgroup), $current_value == $optgroup ? ' selected="selected"' : '', htmlspecialchars((string)$suboptions));
 				}
 			}
 
@@ -420,7 +432,25 @@ class CommonFunctions
 			$multiple = !empty($attributes['multiple']);
 			$can_delete = $multiple || !empty($attributes['can_delete']);
 			$values = '';
-			$delete_btn = self::button(['shape' => 'delete']);
+
+			if (!empty($attributes['readonly'])) {
+				$button = '';
+				$delete_btn = '';
+			}
+			else {
+				$delete_btn = self::button(['shape' => 'delete']);
+				$button = self::button([
+					'shape'           => $multiple ? 'plus' : 'menu',
+					'label'           => $multiple ? 'Ajouter' : 'Sélectionner',
+					'required'        => $attributes['required'] ?? null,
+					'value'           => Utils::getLocalURL($attributes['target']),
+					'data-caption'    => $params['label'] ?? '',
+					'data-multiple'   => $multiple ? '1' : '0',
+					'data-can-delete' => (int) $can_delete,
+					'data-name'       => $name,
+					'data-max'        => $attributes['max'] ?? 0,
+				]);
+			}
 
 			if (null !== $current_value && (is_array($current_value) || is_object($current_value))) {
 				foreach ($current_value as $v => $l) {
@@ -431,18 +461,6 @@ class CommonFunctions
 					$values .= sprintf('<span class="label"><input type="hidden" name="%s[%s]" value="%s" /> %3$s %s</span>', htmlspecialchars((string)$name), htmlspecialchars((string)$v), htmlspecialchars((string)$l), $can_delete ? $delete_btn : '');
 				}
 			}
-
-			$button = self::button([
-				'shape'           => $multiple ? 'plus' : 'menu',
-				'label'           => $multiple ? 'Ajouter' : 'Sélectionner',
-				'required'        => $attributes['required'] ?? null,
-				'value'           => Utils::getLocalURL($attributes['target']),
-				'data-caption'    => $params['label'] ?? '',
-				'data-multiple'   => $multiple ? '1' : '0',
-				'data-can-delete' => (int) $can_delete,
-				'data-name'       => $name,
-				'data-max'        => $attributes['max'] ?? 0,
-			]);
 
 			$input = sprintf('<span id="%s_container" class="input-list">%s%s</span>', htmlspecialchars($attributes['id']), $button, $values);
 		}
@@ -458,7 +476,7 @@ class CommonFunctions
 			);
 
 			if ($type !== 'money-no-currency') {
-				$currency = Config::getInstance()->currency;
+				$currency = Config::getInstance()->getCurrencySymbol();
 				$input = sprintf('<nobr>%s<b>%s</b></nobr>', $input, $currency);
 			}
 		}
@@ -650,6 +668,12 @@ class CommonFunctions
 		$params = array_filter($params, fn($a) => !is_null($a));
 
 		array_walk($params, function (&$v, $k) {
+			// Skip weird attributes, eg. array
+			if (!is_scalar($v)) {
+				$v = null;
+				return;
+			}
+
 			$v = sprintf('%s="%s"', $k, htmlspecialchars((string)$v));
 		});
 
@@ -682,7 +706,7 @@ class CommonFunctions
 			return '<i class="icon">' . $params['icon_html'] . '</i>';
 		}
 
-		return sprintf('<svg class="icon" aria-hidden="true"><use xlink:href="%s#img" href="%1$s#img"></use></svg> ',
+		return sprintf('<img src="%s" alt="" class="icon" />',
 			htmlspecialchars(Utils::getLocalURL($params['icon']))
 		);
 	}
@@ -965,7 +989,14 @@ class CommonFunctions
 		$linkify = $field && (!$field->isName() || ($params['context'] ?? '') !== 'list');
 
 		if (!$field) {
-			$out = (string) $v;
+			$v = (string) $v;
+
+			if (strlen($v) === 19
+				&& ($date = Utils::parseDateTime($v))) {
+				$v = Utils::shortDate($date, true);
+			}
+
+			$out = $v;
 		}
 		elseif ($field->type === 'checkbox'
 			|| $field->type === 'boolean') {
@@ -1052,14 +1083,32 @@ class CommonFunctions
 
 	static public function dropdown(array $params): string
 	{
-		if (!isset($params['options'], $params['title'])) {
-			throw new TemplateException('Missing parameter for "dropdown"');
+		if (!isset($params['options'])) {
+			throw new TemplateException('Missing "options" parameter for "dropdown"');
 		}
+
+		if (!isset($params['title'])) {
+			throw new TemplateException('Missing "title" parameter for "dropdown"');
+		}
+
+		if (isset($params['default_empty'])) {
+			$params['options'] = ['' => $params['default_empty']] + $params['options'];
+		}
+
+		$params['value'] ??= '';
 
 		$out = sprintf('<nav class="dropdown" aria-role="listbox" aria-expanded="false" tabindex="0" title="%s"><ul>',
 			htmlspecialchars($params['title']));
 
-		foreach ($params['options'] as $option) {
+		foreach ($params['options'] as $key => $option) {
+			if (is_string($option)) {
+				$option = [
+					'label' => $option,
+					'href'  => isset($params['href']) ? sprintf($params['href'], $key) : $key,
+					'value' => $key,
+				];
+			}
+
 			$selected = '';
 			$link = '';
 			$aside = '';
@@ -1073,7 +1122,7 @@ class CommonFunctions
 				$aside = sprintf('<small>%s</small>', htmlspecialchars($option['aside']));
 			}
 
-			if (isset($option['value'], $params['value']) && $option['value'] === $params['value']) {
+			if (isset($option['value'], $params['value']) && $option['value'] == $params['value']) {
 				$selected = 'aria-selected="true" class="selected"';
 			}
 
@@ -1094,16 +1143,42 @@ class CommonFunctions
 		return $out;
 	}
 
+	static public function tabitem(array $params): string
+	{
+		$selected = $params['selected'] ?? null;
+		$name = $params['name'] ?? null;
+		$label = htmlspecialchars($params['label'] ?? '');
+
+		if (isset($params['href'])) {
+			$label = sprintf('<a href="%s">%s</a>', htmlspecialchars(Utils::getLocalUrl($params['href'])), $label);
+		}
+
+		return sprintf('<li%s>%s</li>', $selected === $name ? ' class="current"' : '', $label);
+	}
+
 	const TAG_PRESETS = [
-		'debt' => ['Dette', 'DarkSalmon'],
-		'credit' => ['Créance', 'DarkKhaki'],
-		'overdraft' => ['Découvert', 'darkred'],
-		'anomaly' => ['Anomalie', 'darkred'],
-		'reconciliation_required' => ['À rapprocher', 'indianred'],
-		'reconciled' => ['Rapproché', '#999'],
-		'closed' => ['Clôturé', '#999'],
-		'locked' => ['Verrouillé', 'indianred'],
-		'open' => ['En cours', 'darkgreen'],
+		'debt' => ['Dette', 'salmon'],
+		'credit' => ['Créance', 'tan'],
+		'overdraft' => ['Découvert', 'red'],
+		'anomaly' => ['Anomalie', 'red'],
+		'reconciliation_required' => ['À rapprocher', 'red'],
+		'reconciled' => ['Rapproché', 'grey'],
+		'closed' => ['Clôturé', 'grey'],
+		'locked' => ['Verrouillé', 'red'],
+		'open' => ['En cours', 'green'],
+	];
+
+	const TAG_STATUSES = [
+		'green',
+		'orange',
+		'red',
+		'grey',
+		'greyblue',
+		'tan',
+		'purple',
+		'salmon',
+		'yellow',
+		'white',
 	];
 
 	static public function tag(array $params): string
@@ -1111,15 +1186,141 @@ class CommonFunctions
 		if (!empty($params['preset'])) {
 			$p = $params['preset'];
 			$params['label'] = self::TAG_PRESETS[$p][0];
-			$params['color'] = self::TAG_PRESETS[$p][1];
+			$params['status'] = self::TAG_PRESETS[$p][1];
 		}
 
 		$label = htmlspecialchars($params['label'] ?? '');
+		$class = 'tag';
+		$attributes = '';
 
-		return sprintf('<span class="tag%s" style="--tag-color: %s;">%s</span>',
-			!empty($params['small']) ? ' small' : '',
-			htmlspecialchars($params['color'] ?? '#999'),
+		if (!empty($params['shape'])) {
+			$label = self::icon(['shape' => $params['shape']]) . ' ' . $label;
+		}
+
+		if (!empty($params['small'])) {
+			$class .= ' small';
+		}
+
+		if (!isset($params['status']) && !isset($params['color'])) {
+			$params['status'] = 'grey';
+		}
+
+		if (isset($params['status'])) {
+			if (!in_array($params['status'], self::TAG_STATUSES, true)) {
+				throw new TemplateException('Unknown tag status: ' . $params['status']);
+			}
+
+			$class .= ' has-status status-' . $params['status'];
+		}
+		else {
+			$color = strtolower($params['color'] ?? 'grey');
+			$attributes = sprintf(' style="--tag-color: %s;"', htmlspecialchars($color));
+		}
+
+		return sprintf('<span class="%s"%s>%s</span>',
+			$class,
+			$attributes,
 			$label
 		);
+	}
+
+	static public function calendar(array $params): string
+	{
+		if (!empty($_GET['calendar'])) {
+			$cdate = Utils::parseDateTime($_GET['calendar'] . '-01');
+		}
+		elseif (isset($params['date']) && (is_scalar($params['date']) || $params['date'] instanceof \DateTimeInterface)) {
+			$cdate = Utils::parseDateTime($params['date']);
+		}
+		else {
+			$cdate = new \DateTime;
+		}
+
+		$today = date('Y-m-d');
+		$observance = isset($params['observance']) ? boolval($params['observance']) : true;
+		$css = isset($params['css']) ? boolval($params['css']) : true;
+		$weeks = Calendar::getWeeksForMonth((int) $cdate->format('Y'), (int) $cdate->format('m'));
+		$country = Config::getInstance()->country;
+		$days = [];
+
+		if (isset($params['days']) && is_array($params['days'])) {
+			$days = $params['days'];
+		}
+
+		// Populate calendar days
+		foreach ($weeks as &$week) {
+			foreach ($week as $key => $date) {
+				$day = $days[$key] ?? null;
+
+				if (is_string($day)) {
+					$day = !empty($params['html']) ? ['html' => $day] : ['text' => $day];
+				}
+				elseif (!is_array($day) && !is_object($day)) {
+					$day = ['text' => ''];
+				}
+
+				$day = (object)$day;
+
+				$day->class ??= '';
+				$day->date = $date;
+				$day->holiday = Calendar::getPublicHoliday($country, $date);
+				$day->today = ($key === $today);
+				$day->same_month = $date->format('m') === $cdate->format('m');
+
+				if ($observance) {
+					$day->observance = Calendar::getLocalObservance((int)$date->format('m'), (int)$date->format('d'));
+				}
+
+				if ($day->holiday !== null) {
+					$day->class .= ' holiday';
+				}
+
+				if ($day->today) {
+					$day->class .= ' today';
+				}
+
+				if (!$day->same_month) {
+					$day->class .= ' other_month';
+				}
+
+				if ($day->observance) {
+					$day->class .= ' observance';
+				}
+
+				$week[$key] = $day;
+			}
+		}
+
+		unset($week);
+
+		$nav = null;
+
+		if (!empty($params['navigation'])) {
+			$prev = clone $cdate;
+			$next = clone $cdate;
+			$prev->modify('-1 month');
+			$next->modify('+1 month');
+
+			$year = $cdate->format('Y');
+			$prev_year = $year - 1;
+			$next_year = $year + 1;
+			$month = $cdate->format('m');
+
+			$url = Utils::getSelfURI();
+			$url = preg_replace('/&?calendar=\d{4}-\d{2}/', '', $url);
+			$url .= '&calendar=';
+
+			$nav = [];
+			$nav[] = ['label' => $year - 1, 'shape' => 'left', 'href' => sprintf('%s%d-%02d', $url, $year - 1, $month), 'class' => 'prev year'];
+			$nav[] = ['label' => Utils::strftime_fr($prev, '%B'), 'shape' => 'left', 'href' => $url . $prev->format('Y-m'), 'class' => 'prev month'];
+			$nav[] = ['label' => Utils::strftime_fr($cdate, '%B %Y'), 'href' => $url . date('Y-m'), 'class' => 'current', 'title' => 'Retourner à aujourd\'hui'];
+			$nav[] = ['label' => Utils::strftime_fr($cdate, '%B'), 'shape' => 'right', 'href' => $url . $next->format('Y-m'), 'class' => 'next month'];
+			$nav[] = ['label' => $year + 1, 'shape' => 'right', 'href' => sprintf('%s%d-%02d', $url, $year + 1, $month), 'class' => 'next year'];
+		}
+
+		$tpl = Template::getInstance();
+		$tpl->assign('calendar', $weeks);
+		$tpl->assign(compact('observance', 'nav', 'css'));
+		return $tpl->fetch('common/calendar.tpl');
 	}
 }

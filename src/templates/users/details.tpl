@@ -5,34 +5,7 @@
 {form_errors}
 
 <dl class="cotisation">
-	<dt>Activités et cotisations</dt>
-	{foreach from=$services item="service"}
-	<dd{if $service.archived} class="disabled"{/if}>
-		{$service.label}
-		{if $service.archived} <em>(activité passée)</em>{/if}
-		{if $service.status == -1 && $service.end_date} — terminée
-		{elseif $service.status == -1} — <b class="error">en retard</b>
-		{elseif $service.status == 1 && $service.end_date} — <b class="confirm">en cours</b>
-		{elseif $service.status == 1} — <b class="confirm">à jour</b>{/if}
-		{if $service.status.expiry_date} — expire le {$service.expiry_date|date_short}{/if}
-		{if !$service.paid} — <b class="error">À payer&nbsp;!</b>{/if}
-	</dd>
-	{foreachelse}
-	<dd>
-		Ce membre n'est actuellement inscrit à aucune activité ou cotisation.
-	</dd>
-	{/foreach}
-	{if $session->canAccess($session::SECTION_USERS, $session::ACCESS_WRITE)}
-		{if !$user->isHidden()}
-			<dd>
-				{linkbutton href="!services/user/subscribe.php?user=%d"|args:$user.id label="Inscrire à une activité" shape="plus" target="_dialog" accesskey="V"}
-			</dd>
-		{else}
-			<dd class="help">
-				Ce membre est dans une catégorie cachée, il n'est plus possible de l'inscrire à une activité.
-			</dd>
-		{/if}
-	{/if}
+	{include file="services/user/_shortlist.tpl" services=$services}
 	{if $session->canAccess($session::SECTION_USERS, $session::ACCESS_READ)}
 		{if !empty($transactions_linked)}
 			<dt>Écritures comptables liées</dt>
@@ -44,7 +17,7 @@
 		{/if}
 	{/if}
 	{if $user->isChild()}
-		<dt>Membre responsable</dt>
+		<dt>Membre référent</dt>
 		<dd>{link href="?id=%d"|args:$user.id_parent label=$parent_name}</dd>
 		{if count($siblings)}
 			<dt>Autres membres rattachés à {$parent_name}</dt>
@@ -72,7 +45,7 @@
 		<dt>Catégorie</dt>
 		<dd>{$category.name}</dd>
 		{if $user->isHidden()}
-			<dd>{tag color="darkred" label="Catégorie cachée"}</dd>
+			<dd>{tag status="red" label="Catégorie cachée"}</dd>
 		{/if}
 		{if ENABLE_PERMISSIONS}
 			<dt>Droits</dt>
@@ -88,14 +61,14 @@
 		<dt>Connexion</dt>
 		<dd>
 			{if empty($user.password)}
-				{tag color="darkgrey" label="Pas de mot de passe"}
+				{tag status="grey" label="Pas de mot de passe"}
 			{else}
-				{tag color="darksalmon" label="Mot de passe configuré"}
+				{tag status="orange" label="Mot de passe configuré"}
 				{if $user.otp_secret}
-					{tag color="darkgreen" label="2FA"}
+					{tag status="green" label="2FA"}
 				{/if}
 				{if $user.pgp_key}
-					{tag color="olive" label="PGP"}
+					{tag status="greyblue" label="PGP"}
 				{/if}
 			{/if}
 		</dd>

@@ -48,10 +48,10 @@ namespace Paheko;
  *
  * @see https://www.php.net/manual/en/ini.core.php#ini.open-basedir
  * @var string|null
- * @default null
+ * @default 'auto' (null when running as a WordPress plugin)
  */
 
-//const OPEN_BASEDIR = 'auto';
+//const OPEN_BASEDIR = null;
 
 /**
  * Client OpenID Connect
@@ -266,6 +266,25 @@ namespace Paheko;
  */
 
 //const ALLOW_MODIFIED_IMPORT = true;
+
+/**
+ * BRINDILLE_ALLOWED_EXTERNAL_HOSTS
+ * Liste des hôtes (noms de domaines) autorisés pour les requêtes API externes
+ * dans Brindille avec la fonction {{:api url="https://api.example.org/send"}}
+ *
+ * Cette fonction peut être utilisée à des fins malveillantes par une personne
+ * ayant accès à la configuration (administrateur), par exemple en utilisant votre
+ * infrastructure pour faire une attaque sur un autre site.
+ *
+ * - null autorise les requêtes vers tous les hôtes (déconseillé)
+ * - [] n'autorise aucun hôte
+ * - ['api.example.org', 'framapiaf.org'] autorise les requêtes vers ces deux hôtes
+ *
+ * Défaut: [] (tableau vide : rien n'est autorisé)
+ * @var array|null
+ */
+
+//const BRINDILLE_ALLOWED_EXTERNAL_HOSTS = ['api.example.org']
 
 /**
  * Répertoire où se situe le code source de Paheko
@@ -645,6 +664,18 @@ const DB_FILE = DATA_ROOT . '/db/association.sqlite';
  * @var string|null
  */
 // const WEBDAV_LOG_FILE = __DIR__ . '/webdav.log';
+
+/**
+ * WAF_LOG_FILE
+ * Activation du log WAF (Web Application Firewall) au format CSV
+ *
+ * Si cette constante est renseignée par un fichier texte, les requêtes HTTP bloquées par
+ * le WAF (pare-feu de sécurité) y seront enregistrées.
+ *
+ * Default : DATA_ROOT . '/waf.log.csv'
+ * @var string|null
+ */
+// const WAF_LOG_FILE = __DIR__ . '/logs/waf.log.csv';
 
 /**
  * Activer la possibilité de faire une mise à jour semi-automatisée
@@ -1073,11 +1104,15 @@ const ADMIN_COLOR2 = '#ffce8a';
  *
  * Ce n'est pas une sécurité absolue, mais c'est une mesure supplémentaire.
  *
+ * Attention : ces outils utilisent souvent les namespaces et autres mesures du noyau
+ * Linux, et peuvent donc ne pas fonctionner à l'intérieur d'une VM LXC ou
+ * dans Docker/podman.
+ *
  * Actuellement les outils supportés sont :
  *
  * - bubblewrap (apt install bubblewrap)
  *
- * Défaut : null (sera 'bubblewrap' dans une prochaine version)
+ * Défaut : null
  * @var bool
  */
 //const EXECUTION_JAIL = 'bubblewrap';
@@ -1087,13 +1122,13 @@ const ADMIN_COLOR2 = '#ffce8a';
  * Commande qui sera exécutée pour créer un fichier PDF à partir d'un HTML.
  *
  * Si laissé sur 'auto', Paheko essaiera de détecter une solution entre
- * PrinceXML, Chromium, wkhtmltopdf ou weasyprint (dans cet ordre).
+ * PrinceXML, Chromium ou weasyprint (dans cet ordre).
  * Si aucune solution n'est disponible, une erreur sera affichée.
  *
  * Il est possible d'indiquer NULL pour désactiver l'export en PDF.
  *
  * Il est possible d'indiquer uniquement le nom du programme :
- * 'chromium', 'prince', 'weasyprint', ou 'wkhtmltopdf'.
+ * 'chromium', 'prince', 'weasyprint'
  * Dans ce cas, Paheko utilisera les paramètres par défaut de ce programme.
  *
  * Alternativement, il est possible d'indiquer la commande complète avec
@@ -1105,10 +1140,6 @@ const ADMIN_COLOR2 = '#ffce8a';
  * Si vous utilisez une extension pour générer les PDF (comme DomPDF), alors
  * laisser cette constante sur 'auto'.
  *
- * Exemples :
- * 'weasyprint'
- * 'wkhtmltopdf -q --print-media-type --enable-local-file-access %s %s'
- *
  * Si vous utilisez Prince, un message mentionnant l'utilisation de Prince
  * sera joint aux e-mails utilisant des fichiers PDF, conformément à la licence :
  * https://www.princexml.com/purchase/license_faq/#non-commercial
@@ -1119,10 +1150,19 @@ const ADMIN_COLOR2 = '#ffce8a';
 //const PDF_COMMAND = 'auto';
 
 /**
- * PDF_USAGE_LOG
- * Chemin vers le fichier où enregistrer la date de chaque export en PDF
+ * PRINCE_LICENSE_FILE
+ * Chemin vers le fichier de license de Prince (si vous en avez une).
  *
- * Ceci est utilisé notamment pour estimer le prix de la licence PrinceXML.
+ * Défaut : null
+ * @var null|string
+ */
+//const PRINCE_LICENSE_FILE = '/home/paheko/prince_license.dat';
+
+/**
+ * PDF_USAGE_LOG
+ * Chemin vers le fichier où enregistrer la date de chaque export en PDF (une entrée par ligne)
+ *
+ * Ceci est utilisé notamment pour estimer le prix de la licence Prince.
  *
  * Défaut : NULL
  * @var null|string
@@ -1280,3 +1320,16 @@ const ADMIN_COLOR2 = '#ffce8a';
  * @var null|string
  */
 //const LOCAL_ADDRESSES_ROOT = ROOT . '/local_addresses/';
+
+/**
+ * DETECT_SUSPICIOUS_IPS
+ * @var bool
+ * @default true
+ *
+ * Paheko dispose sur son site web d'une fonctionnalité permettant de bloquer les
+ * IP suspectes (robots IA notamment).
+ *
+ * Si votre site Paheko est derrière un reverse proxy, il est conseillé de désactiver
+ * la détection et blocage des adresses IP suspectes.
+ */
+//const DETECT_SUSPICIOUS_IPS = false;

@@ -130,6 +130,9 @@
 					{else}
 						{$creator_name}
 					{/if}
+					{if $transaction.created}
+						<small class="help">le {$transaction.created|date_short:true}</small>
+					{/if}
 				</dd>
 			{/if}
 
@@ -187,7 +190,7 @@
 						<td>{$line.letter}</td>
 						<td>
 							{if $line.is_deposited}
-								{tag label="Déposé" color="lightseagreen"}
+								{tag label="Déposé" status="green"}
 							{/if}
 						</td>
 					</tr>
@@ -244,7 +247,7 @@
 			{foreach from=$linked_transactions item="linked"}
 				<?php $amount += $linked->sum(); ?>
 				<tr>
-					<td class="num"><a href="?id={$linked.id}" class="num">#{$linked.id}</a></td>
+					<td class="num"><a href="?id={$linked.id}" class="num">{$linked.id}</a></td>
 					<td>{$linked.label}</td>
 					<td>{$linked.date|date_short}</td>
 					<td class="money">{$linked->sum()|money_currency|raw}</td>

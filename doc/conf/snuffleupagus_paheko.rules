@@ -51,11 +51,20 @@ sp.disable_function.function("include")
 	.allow();
 
 # Allow execution of commands at the only place where it should be
-sp.disable_function.function("function_exists").filename_r("include/lib/Paheko/Utils\.php").allow();
-sp.disable_function.function("proc_open").filename_r("include/lib/Paheko/Utils\.php").allow();
-sp.disable_function.function("proc_get_status").filename_r("include/lib/Paheko/Utils\.php").allow();
-sp.disable_function.function("proc_terminate").filename_r("include/lib/Paheko/Utils\.php").allow();
-sp.disable_function.function("proc_close").filename_r("include/lib/Paheko/Utils\.php").allow();
+sp.disable_function.function("function_exists").filename_r("/include/lib/Paheko/Utils\.php$").allow();
+sp.disable_function.function("proc_open").filename_r("/include/lib/Paheko/Utils\.php$").allow();
+sp.disable_function.function("proc_get_status").filename_r("/include/lib/Paheko/Utils\.php$").allow();
+sp.disable_function.function("proc_terminate").filename_r("/include/lib/Paheko/Utils\.php$").allow();
+sp.disable_function.function("proc_close").filename_r("/include/lib/Paheko/Utils\.php$").allow();
+
+# Allow INI read of disable_functions in libraries only
+sp.disable_function.function("ini_get").param("option").value_r("disable_functions").filename_r("/include/lib/").allow();
+
+# open_basedir can only be set (restricted) by init.php
+sp.disable_function.function("ini_set").filename_r("/include/init\.php$").param("option").value("open_basedir").allow();
+sp.disable_function.function("ini_get").filename_r("/include/init\.php$").param("option").value("open_basedir").allow();
+sp.disable_function.function("ini_set").filename_r("/include/lib/Paheko/|/lib/KD2/").param("option").value("max_execution_time").allow();
+sp.disable_function.function("ini_set").param("option").value("open_basedir").drop();
 
 ## open_basedir can only be set (restricted) by init.php
 sp.disable_function.function("ini_set").filename_r("/include/init\.php$").param("option").value("open_basedir").allow();
@@ -83,11 +92,13 @@ sp.disable_function.function("proc_open").drop();
 sp.disable_function.function("proc_terminate").drop();
 sp.disable_function.function("proc_get_status").drop();
 sp.disable_function.function("dl").drop();
-sp.disable_function.function("pnctl_exec").drop();
-sp.disable_function.function("pnctl_fork").drop();
+sp.disable_function.function("pcntl_exec").drop();
+sp.disable_function.function("pcntl_fork").drop();
 sp.disable_function.function("system").drop();
 sp.disable_function.function("eval").drop();
 
+# This could be useful for detecting a RCE
+sp.disable_function.function("ini_get").param("option").value_r("disable_functions").drop();
 
 ### Here are some interesting bits copied from Snuffleupagus default config ###
 
@@ -107,21 +118,30 @@ sp.disable_function.function("mail").param("additional_params").value_r("\\-").d
 sp.disable_function.function("mb_send_mail").param("additional_params").value_r("\\-").drop();
 
 # Since it's now burned, me might as well mitigate it publicly
-sp.disable_function.function("putenv").param("assignment").value_r("LD_").drop()
-sp.disable_function.function("putenv").param("assignment").value("PATH").drop()
+sp.disable_function.function("putenv").param("assignment").value_r("LD_").drop();
+sp.disable_function.function("putenv").param("assignment").value("PATH").drop();
 
 # This one was burned in Nov 2019 - https://gist.github.com/LoadLow/90b60bd5535d6c3927bb24d5f9955b80
-sp.disable_function.function("putenv").param("assignment").value_r("GCONV_").drop()
+sp.disable_function.function("putenv").param("assignment").value_r("GCONV_").drop();
+
+# https://github.com/php/php-src/issues/22035
+# CURLOPT_SSLENGINE = 10089
+@condition PHP_VERSION_ID < 80000;
+    sp.disable_function.function("curl_setopt").param("option").value("10089").drop();
+@end_condition;
+@condition PHP_VERSION_ID >= 80000;
+    sp.disable_function.function("curl_setopt").param("option").value("10089").drop();
+@end_condition;
 
 # Prevent various `include`-related vulnerabilities
 sp.disable_function.function("require_once").value_r("\.php$").allow();
 sp.disable_function.function("include_once").value_r("\.php$").allow();
 sp.disable_function.function("require").value_r("\.php$").allow();
 sp.disable_function.function("include").value_r("\.php$").allow();
-sp.disable_function.function("require_once").drop()
-sp.disable_function.function("include_once").drop()
-sp.disable_function.function("require").drop()
-sp.disable_function.function("include").drop()
+sp.disable_function.function("require_once").drop();
+sp.disable_function.function("include_once").drop();
+sp.disable_function.function("require").drop();
+sp.disable_function.function("include").drop();
 
 # Prevent `system`-related injections
 sp.disable_function.function("shell_exec").param("command").value_r("[$|;&`\\n\\(\\)\\\\]").drop();
@@ -135,7 +155,6 @@ sp.disable_function.function("ini_set").param("option").value("zend.assertions")
 sp.disable_function.function("ini_set").param("option").value("memory_limit").drop();
 sp.disable_function.function("ini_set").param("option").value("include_path").drop();
 sp.disable_function.function("ini_set").param("option").value("open_basedir").drop();
-
 ## Enable INI settings
 sp.ini_protection.simulation();
 #sp.ini_protection.policy_silent_ro();
@@ -164,22 +183,33 @@ sp.ini.key("include_path").ro();
 
 # Detect some backdoors via environment recon
 sp.disable_function.function("ini_get").param("option").value("open_basedir").drop();
+sp.disable_function.function("ini_set").param("option").value("enable_dl").drop();
+sp.disable_function.function("ini_set").param("option").value("auto_append_file").drop();
+sp.disable_function.function("ini_set").param("option").value("auto_prepend_file").drop();
+sp.disable_function.function("ini_set").param("option").value("allow_url_include").drop();
+sp.disable_function.function("ini_set").param("option").value("sqlite3.defensive").drop();
+sp.disable_function.function("ini_set").param("option").value("sqlite3.extension_dir").drop();
+sp.disable_function.function("ini_set").param("option").value("docref_ext").drop();
+sp.disable_function.function("ini_set").param("option").value("docref_root").drop();
+
+# Detect some backdoors via environment recon
+sp.disable_function.function("ini_get").param("option").value("enable_dl").drop();
+sp.disable_function.function("ini_get").param("option").value("allow_url_include").drop();
 sp.disable_function.function("ini_get").param("option").value_r("suhosin").drop();
 sp.disable_function.function("function_exists").param("function").value("eval").drop();
 sp.disable_function.function("function_exists").param("function").value("exec").drop();
 sp.disable_function.function("function_exists").param("function").value("system").drop();
 sp.disable_function.function("function_exists").param("function").value("shell_exec").drop();
 sp.disable_function.function("function_exists").param("function").value("proc_open").drop();
+sp.disable_function.function("function_exists").param("function").value("popen").drop();
 sp.disable_function.function("function_exists").param("function").value("passthru").drop();
 sp.disable_function.function("is_callable").param("value").value("eval").drop();
 sp.disable_function.function("is_callable").param("value").value("exec").drop();
 sp.disable_function.function("is_callable").param("value").value("system").drop();
 sp.disable_function.function("is_callable").param("value").value("shell_exec").drop();
 sp.disable_function.function("is_callable").param("value").value("proc_open").drop();
+sp.disable_function.function("is_callable").param("value").value("popen").drop();
 sp.disable_function.function("is_callable").param("value").value("passthru").drop();
-
-# File upload
-sp.disable_function.function("move_uploaded_file").param("to").value_r("\.php").drop();
 
 # Ensure that file:// protocol is not allowed in CURL
 sp.disable_function.function("curl_setopt").param("value").value_r("file://").drop().alias("file:// protocol is disabled");
@@ -195,4 +225,4 @@ sp.disable_function.function("shell_exec>base64_decode").drop();
 sp.disable_function.function("exec>base64_decode").drop();
 sp.disable_function.function("passthru>base64_decode").drop();
 sp.disable_function.function("proc_open>base64_decode").drop();
-sp.eval_blacklist.list("system,exec,shell_exec,passthru,proc_open");
+sp.eval_blacklist.list("system,exec,shell_exec,passthru,proc_open,popen,pcntl_exec,dl,call_user_func,call_user_func_array");

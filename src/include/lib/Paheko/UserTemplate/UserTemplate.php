@@ -5,10 +5,12 @@ namespace Paheko\UserTemplate;
 use KD2\Brindille;
 use KD2\Brindille_Exception;
 use KD2\ErrorManager;
+use KD2\HTTP;
 use KD2\Translate;
 
 use Paheko\Config;
 use Paheko\DB;
+use Paheko\PDF;
 use Paheko\Plugins;
 use Paheko\TemplateException;
 use Paheko\Utils;
@@ -36,8 +38,10 @@ use const Paheko\{
 	USER_TEMPLATES_CACHE_ROOT,
 	DATA_ROOT,
 	ROOT,
+	PLUGINS_ROOT,
+	MODULES_ROOT,
 	PDF_COMMAND,
-	SHOW_ERRORS
+	SHOW_ERRORS,
 };
 
 class UserTemplate extends \KD2\Brindille
@@ -106,6 +110,12 @@ class UserTemplate extends \KD2\Brindille
 	 */
 	static public function isTemplate(string $filename): bool
 	{
+		$filename = basename($filename);
+
+		if ($filename === 'robots.txt') {
+			return true;
+		}
+
 		$dot = strrpos($filename, '.');
 
 		// Templates with no extension are returned as HTML by default
@@ -182,7 +192,7 @@ class UserTemplate extends \KD2\Brindille
 			return $root_variables;
 		}
 
-		static $keys = ['color1', 'color2', 'site_disabled', 'org_name', 'org_address', 'org_address_public', 'org_email', 'org_phone', 'org_web', 'org_infos', 'currency', 'country', 'files', 'timezone'];
+		static $keys = ['color1', 'color2', 'site_disabled', 'org_name', 'org_address', 'org_address_public', 'org_email', 'org_phone', 'org_web', 'org_infos', 'org_business_number', 'currency', 'country', 'files', 'timezone'];
 
 		$config = Config::getInstance();
 
@@ -195,11 +205,12 @@ class UserTemplate extends \KD2\Brindille
 
 		$cfg = array_intersect_key($config->asArray(), array_flip($keys));
 		$cfg['files'] = $files;
+		$cfg['org_full_address'] = $config->getFullAddress();
 
 		// @deprecated
 		// FIXME: remove these legacy variables in a future version (1.4?)
 		$cfg['nom_asso'] = $cfg['org_name'];
-		$cfg['adresse_asso'] = $cfg['org_address'];
+		$cfg['adresse_asso'] = $cfg['org_full_address'];
 		$cfg['email_asso'] = $cfg['org_email'];
 		$cfg['telephone_asso'] = $cfg['org_phone'];
 		$cfg['site_asso'] = $cfg['org_web'];
@@ -227,11 +238,13 @@ class UserTemplate extends \KD2\Brindille
 			'_POST'        => &$_POST,
 			'visitor_lang' => Translate::getHttpLang(),
 			'config'       => $cfg,
+			'currency_symbol' => $config->getCurrencySymbol(),
+			'business_number_field_name' => $config->getBusinessNumberFieldName(true),
 			'now'          => time(),
 			'is_logged'    => $is_logged,
 			'logged_user'  => $is_logged ? $session->getUser()->asModuleArray() : null,
 			'dialog'       => isset($_GET['_dialog']) ? ($_GET['_dialog'] ?: true) : false,
-			'pdf_enabled'  => PDF_COMMAND !== null,
+			'pdf_enabled'  => PDF::isSupported(),
 		];
 
 		return $root_variables;
@@ -294,12 +307,22 @@ class UserTemplate extends \KD2\Brindille
 
 			$this->registerDefaults();
 
-			// Disable some advanced modifiers that could be used badly
-			unset($this->_modifiers['sql_user_fields']);
-			unset($this->_modifiers['markdown']);
-			unset($this->_modifiers['sql_where']);
-			unset($this->_modifiers['call']);
-			unset($this->_modifiers['map']);
+			// Disable some advanced modifiers that could maybe be used badly
+			$blocked_modifiers = [
+				'sql_user_fields',
+				'markdown',
+				'sql_where',
+				'call',
+				'map',
+				'str_getcsv',
+				'minify',
+				'array_transpose',
+				'filter',
+			];
+
+			foreach ($blocked_modifiers as $name) {
+				unset($this->_modifiers[$name]);
+			}
 		}
 		else {
 			$this->registerAll();
@@ -390,8 +413,36 @@ class UserTemplate extends \KD2\Brindille
 	 */
 	public function setSourcePath(string $path)
 	{
+		if (false !== strpos($path, '..')) {
+			throw new \InvalidArgumentException('Path traversal attempt: ' . $path);
+		}
+
 		if (!($this->modified = @filemtime($path))) {
 			throw new \InvalidArgumentException('File not found: ' . $path);
+		}
+
+		if (is_dir($path)) {
+			throw new \InvalidArgumentException('File is a directory: ' . $path);
+		}
+
+		$path = realpath($path);
+
+		// verify that the template is somewhere we allow
+		$allowed = [
+			realpath(PLUGINS_ROOT),
+			realpath(MODULES_ROOT),
+		];
+
+		$ok = false;
+
+		foreach ($allowed as $a) {
+			if (0 === strpos($path, $a)) {
+				$ok = true;
+			}
+		}
+
+		if (!$ok) {
+			throw new \InvalidArgumentException('File is not in allowed paths: ' . $path);
 		}
 
 		$this->file = null;
@@ -544,7 +595,7 @@ class UserTemplate extends \KD2\Brindille
 		$target = File::CONTEXT_ATTACHMENTS . '/' . md5($content) . '/' . $name;
 
 		if ($type == 'application/pdf') {
-			$tmp = Utils::filePDF($content);
+			$tmp = (new PDF($content))->save();
 			$file = Files::createFromPath($target, $tmp);
 			Utils::safe_unlink($tmp);
 		}
@@ -606,76 +657,16 @@ class UserTemplate extends \KD2\Brindille
 		if (isset($this->headers['code'])) {
 			$code = $this->headers['code'];
 
-			static $codes = [
-				100 => 'Continue',
-				101 => 'Switching Protocols',
-				102 => 'Processing',
-				200 => 'OK',
-				201 => 'Created',
-				202 => 'Accepted',
-				203 => 'Non-Authoritative Information',
-				204 => 'No Content',
-				205 => 'Reset Content',
-				206 => 'Partial Content',
-				207 => 'Multi-Status',
-				300 => 'Multiple Choices',
-				301 => 'Moved Permanently',
-				302 => 'Found',
-				303 => 'See Other',
-				304 => 'Not Modified',
-				305 => 'Use Proxy',
-				306 => 'Switch Proxy',
-				307 => 'Temporary Redirect',
-				400 => 'Bad Request',
-				401 => 'Unauthorized',
-				402 => 'Payment Required',
-				403 => 'Forbidden',
-				404 => 'Not Found',
-				405 => 'Method Not Allowed',
-				406 => 'Not Acceptable',
-				407 => 'Proxy Authentication Required',
-				408 => 'Request Timeout',
-				409 => 'Conflict',
-				410 => 'Gone',
-				411 => 'Length Required',
-				412 => 'Precondition Failed',
-				413 => 'Request Entity Too Large',
-				414 => 'Request-URI Too Long',
-				415 => 'Unsupported Media Type',
-				416 => 'Requested Range Not Satisfiable',
-				417 => 'Expectation Failed',
-				418 => 'I\'m a teapot',
-				422 => 'Unprocessable Entity',
-				423 => 'Locked',
-				424 => 'Failed Dependency',
-				425 => 'Unordered Collection',
-				426 => 'Upgrade Required',
-				449 => 'Retry With',
-				450 => 'Blocked by Windows Parental Controls',
-				500 => 'Internal Server Error',
-				501 => 'Not Implemented',
-				502 => 'Bad Gateway',
-				503 => 'Service Unavailable',
-				504 => 'Gateway Timeout',
-				505 => 'HTTP Version Not Supported',
-				506 => 'Variant Also Negotiates',
-				507 => 'Insufficient Storage',
-				509 => 'Bandwidth Limit Exceeded',
-				510 => 'Not Extended',
-			];
-
-			if (!isset($codes[$code])) {
+			if (!array_key_exists($code, HTTP::CODES)) {
 				throw new TemplateException('Code HTTP inconnu: ' . $code);
 			}
 
-			header(sprintf('HTTP/1.1 %d %s', $code, $codes[$code]), true);
+			header(sprintf('HTTP/1.1 %d %s', $code, HTTP::CODES[$code]), true);
 		}
 
-		if (isset($this->headers['type'])) {
-			header(sprintf('Content-Type: %s; charset=utf-8', $this->headers['type']), true);
-		}
+		header(sprintf('Content-Type: %s; charset=utf-8', $this->getContentType()), true);
 
-		if (isset($this->headers['disposition'])) {
+		if (isset($this->headers['disposition'], $this->headers['filename'])) {
 			header(sprintf('Content-Disposition: %s; filename="%s"',
 				$this->headers['disposition'],
 				Utils::safeFileName($this->headers['filename'])
@@ -704,7 +695,22 @@ class UserTemplate extends \KD2\Brindille
 	 */
 	public function getContentType(): string
 	{
-		return $this->headers['type'] ?? 'text/html';
+		if (isset($this->headers['type'])) {
+			return $this->headers['type'];
+		}
+
+		$name = $this->path ? basename($this->path) : $this->file->name;
+		$ext = substr($name, -4);
+
+		if ($ext === '.txt') {
+			return 'text/plain';
+		}
+		elseif ($ext === '.xml') {
+			return 'text/xml';
+		}
+		else {
+			return 'text/html';
+		}
 	}
 
 	/**
@@ -724,7 +730,7 @@ class UserTemplate extends \KD2\Brindille
 		$this->dumpHeaders();
 
 		if ($this->getContentType() == 'application/pdf') {
-			Utils::streamPDF($content);
+			(new PDF($content))->stream();
 		}
 		else {
 			echo $content;
@@ -739,7 +745,7 @@ class UserTemplate extends \KD2\Brindille
 	public function displayError(\Exception $e)
 	{
 		http_response_code(500);
-		echo '<!DOCTYPE html><html><head><meta charse="utf-8" /><title>Erreur Brindille</title><style type="text/css">';
+		echo '<!DOCTYPE html><html><head><meta charset="utf-8" /><title>Erreur Brindille</title><style type="text/css">';
 		echo '* { margin: 0; padding: 0; font-size: unset; } body { background: #fee; font-family: sans-serif; } ';
 		echo 'main { background: #fff; padding: 1em; border-radius: 1em; max-width: 50em; margin: 1em auto; }';
 		echo 'h1 { font-size: 1.5em; }';
@@ -760,11 +766,11 @@ class UserTemplate extends \KD2\Brindille
 
 		echo '</h1><h2>';
 
-		printf('Module : %s', $this->module->name);
+		printf('Module : %s', htmlspecialchars($this->module->name));
 
 		echo '</h2><h3>Fichier : ';
 
-		echo $this->file->name ?? str_replace(ROOT, '…', $this->path);
+		echo htmlspecialchars($this->file->name ?? str_replace(ROOT, '…', $this->path));
 
 		echo '</h3></header><section><h1>';
 
@@ -795,12 +801,16 @@ class UserTemplate extends \KD2\Brindille
 		echo '</section><footer>';
 
 		if ($this->file) {
-			printf('<p>Vérifiez que vous avez bien la dernière version du module.</p>
-				<p>Si c\'est le cas, contactez l\'auteur⋅e du module : <a href="%s">%s</a></p>
-				<p><strong>Ceci n\'est pas une erreur dans Paheko, merci de ne pas contacter le support Paheko :-)</strong></p>',
-				htmlspecialchars($this->module->author_url ?? ''),
-				htmlspecialchars($this->module->author ?? 'inconnu')
-			);
+			echo '<p><strong style="padding: 5px; background: yellow;">Ceci n\'est pas une erreur dans Paheko, merci de ne pas contacter le support Paheko :-)</strong></p>';
+			 echo '<p><em>Si vous avez modifié ce module, vérifiez votre code ;-)</em></p>';
+
+			if (!$this->module->hasDist()) {
+				printf('<p>Vérifiez que vous avez bien la dernière version du module.</p>
+					<p>Si c\'est le cas, contactez l\'auteur⋅e du module : <a href="%s">%s</a></p>',
+					htmlspecialchars($this->module->author_url ?? ''),
+					htmlspecialchars($this->module->author ?? 'inconnu')
+				);
+			}
 		}
 
 		echo '</footer></body></html>';

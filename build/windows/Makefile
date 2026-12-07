@@ -62,13 +62,13 @@ installer: clean php
 	# NSIS only accepts numbers as version
 	$(eval NSIS_VERSION=$(shell sed -E 's/-(alpha|beta|rc)[0-9]+//' ../../src/VERSION))
 	mkdir -p install_dir
-	cp ../paheko-${VERSION}.tar.gz install_dir/
-	cd install_dir && tar xzf paheko-${VERSION}.tar.gz && mv paheko-${VERSION} paheko
+	cp ../paheko-${VERSION}.zip install_dir/
+	cd install_dir && unzip paheko-${VERSION}.zip && mv paheko-${VERSION} paheko
 	cp config.local.php install_dir/paheko/
 	cp php.ini install_dir/php
 	cp launch.vbs install_dir
 	cp paheko.ico install_dir
-	rm -f install_dir/paheko-${VERSION}.tar.gz
+	rm -f install_dir/paheko-${VERSION}.zip
 	makensis -V3 -DNVERSION=${NSIS_VERSION} -DVERSION=${VERSION} paheko.nsis
 
 clean:

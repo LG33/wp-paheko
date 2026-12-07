@@ -16,16 +16,10 @@ Plus d'infos sur le site de développement ici : [fossil.kd2.org/paheko](https:/
 
 Il est possible d'essayer gratuitement sur la plateforme [Paheko.cloud](https://paheko.cloud/).
 
-Le code sur Github n'est qu'un miroir, le développement principal se passe sur Fossil, mais les PR sont quand même possibles sur Github.
+Le code sur Git n'est qu'un miroir, le développement principal se passe sur Fossil, mais les PR sont quand même possibles sur ce miroir, si vous préférez (même si nous on préfère les patch par e-mail, on s'adapte).
 
-**PR/Patch :** sauf si c'est une correction de bug, le mieux est de discuter de la modification sur dev(arobase)paheko.cloud avant de proposer le patch, pour qu'il ait plus de chances d'être accepté.
+**PR/Patch :** sauf si c'est une correction de bug, le mieux est de discuter de la modification sur la liste de développement  avant de proposer le patch, pour qu'il ait plus de chances d'être accepté, voir [le guide de contribution pour plus d'infos](CONTRIBUTING.md).
 
 ## Licence
 
-GNU Affero GPL v3 (voir fichier COPYING)
-
-Cette licence permet la libre redistribution, utilisation et modification du logiciel.
-
-La seule condition est de re-partager les éventuelles modifications apportées.
-
-Cette clause s'applique même si le logiciel n'est pas distribué et simplement installé sur un serveur.
+Voir [les conditions de licence](LICENSE.md).

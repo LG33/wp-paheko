@@ -12,6 +12,7 @@ use Paheko\Users\DynamicFields;
 use Paheko\Entities\Accounting\Account;
 use Paheko\Entities\Accounting\Project;
 use Paheko\Entities\Accounting\Year;
+use KD2\DB\Date;
 use KD2\DB\EntityManager;
 use KD2\DB\DB_Exception;
 
@@ -32,20 +33,30 @@ class Fee extends Entity
 	protected ?int $id_year = null;
 	protected ?int $id_project = null;
 
+	const FORM_PROPERTIES = [
+		'label',
+		'description',
+		'amount',
+		'formula',
+		'id_account',
+		'id_year',
+		'id_project',
+	];
+
+	const FORMULA_RESTRICTED_RULES = ['users' => null, 'services_users' => null, 'services' => null, 'services_fees' => null];
+
 	public function filterUserValue(string $type, $value, string $key)
 	{
 		if ($key == 'amount' && $value !== null) {
 			$value = Utils::moneyToInteger($value);
 		}
 
-		return $value;
+		return parent::filterUserValue($type, $value, $key);
 	}
 
-	public function importForm(?array $source = null)
+	public function importForm(?array $source = null): void
 	{
-		if (null === $source) {
-			$source = $_POST;
-		}
+		$source ??= $_POST;
 
 		if (isset($source['account'])) {
 			$source['id_account'] = Form::getSelectorValue($source['account']);
@@ -70,7 +81,7 @@ class Fee extends Entity
 			$source['id_account'] = null;
 		}
 
-		return parent::importForm($source);
+		parent::importForm($source);
 	}
 
 	public function selfCheck(): void
@@ -97,13 +108,23 @@ class Fee extends Entity
 		$this->assert(null === $this->amount || null === $this->formula, 'Il n\'est pas possible de spécifier à la fois une formule et un montant');
 	}
 
+	static public function getFormulaConnection()
+	{
+		$rules = self::FORMULA_RESTRICTED_RULES;
+		// We don't want to ignore columns, but forbid them
+		$rules['users'] = array_map(fn($rule) => str_replace('~', '-', $rule), DB::DEFAULT_AUTHORIZER_RULES['users']);
+
+		$db = DB::getInstance()->getRestrictedConnection(compact('rules'));
+		return $db;
+	}
+
 	public function getAmountForUser(int $user_id): ?int
 	{
 		if ($this->amount) {
 			return $this->amount;
 		}
 		elseif (null !== $this->formula) {
-			$db = DB::getInstance();
+			$db = $this->getFormulaConnection();
 			return (int) $db->firstColumn($this->getFormulaSQL(), $user_id);
 		}
 
@@ -118,9 +139,9 @@ class Fee extends Entity
 	protected function checkFormula(): ?string
 	{
 		try {
-			$db = DB::getInstance();
+			$db = $this->getFormulaConnection();
 			$sql = $this->getFormulaSQL();
-			$db->protectSelect(['users' => null, 'services_users' => null, 'services' => null, 'services_fees' => null], $sql);
+			$db->firstColumn($sql);
 			return null;
 		}
 		catch (DB_Exception $e) {

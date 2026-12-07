@@ -11,6 +11,7 @@ use Paheko\Utils;
 use Paheko\ValidationException;
 use Paheko\Files\Files;
 use Paheko\UserTemplate\UserTemplate;
+use Paheko\Users\Categories;
 use Paheko\Users\Session;
 use Paheko\Web\Router;
 
@@ -96,12 +97,9 @@ class Plugin extends Entity
 		$this->assert(!$this->home_button || $this->hasFile(self::INDEX_FILE), 'Le fichier admin/index.php n\'existe pas alors que la directive "home_button" est activée.');
 		$this->assert(!$this->home_button || $this->hasFile(self::ICON_FILE), 'Le fichier admin/icon.svg n\'existe pas alors que la directive "home_button" est activée.');
 
-		$this->assert(!isset($this->restrict_section) || in_array($this->restrict_section, Session::SECTIONS, true), 'Restriction de section invalide');
-		$this->assert(!isset($this->restrict_level) || in_array($this->restrict_level, Session::ACCESS_LEVELS, true), 'Restriction de niveau invalide');
-
-		if (isset($this->restrict_section, $this->restrict_level)) {
-			$this->assert(array_key_exists($this->restrict_level, Category::PERMISSIONS[$this->restrict_section]['options']),
-				sprintf('This restricted access level doesn\'t exist for this section: %s', $this->restrict_level));
+		if (isset($this->restrict_section) || isset($this->restrict_level)) {
+			$this->assert(isset($this->restrict_section, $this->restrict_level), 'restrict_section and restrict_level must be both set, or both null');
+			$this->assert(Categories::isPermissionValid($this->restrict_section, $this->restrict_level), 'invalid restrict_section or restrict_level value');
 		}
 
 		$this->assert(Plugins::isAllowed($this->name), 'Cette extension est désactivée par l\'hébergeur');
@@ -349,7 +347,7 @@ class Plugin extends Entity
 		DB::getInstance()->preparedQuery('DELETE FROM plugins_signals WHERE plugin = ? AND signal = ?;', [$this->name, $signal]);
 	}
 
-	public function delete(): bool
+	protected function beforeDelete(): void
 	{
 		if ($this->hasFile(self::UNINSTALL_FILE)) {
 			$this->call(self::UNINSTALL_FILE, true);
@@ -362,7 +360,6 @@ class Plugin extends Entity
 
 		$db = DB::getInstance();
 		$db->delete('plugins_signals', 'plugin = ?', $this->name);
-		return parent::delete();
 	}
 
 	/**
@@ -452,6 +449,7 @@ class Plugin extends Entity
 		// Créer l'environnement d'exécution du plugin
 		if (substr($file, -4) === '.php') {
 			if (substr($file, 0, 6) == 'admin/' || substr($file, 0, 7) == 'public/') {
+				Plugins::setCurrent($this);
 				define('Paheko\PLUGIN_ROOT', $this->path());
 				define('Paheko\PLUGIN_URL', WWW_URL . 'p/' . $this->name . '/');
 				define('Paheko\PLUGIN_ADMIN_URL', ADMIN_URL .'p/' . $this->name . '/');

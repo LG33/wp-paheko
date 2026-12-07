@@ -49,17 +49,13 @@ class Project extends Entity
 		parent::selfCheck();
 	}
 
-	public function importForm(?array $source = null)
+	public function importForm(?array $source = null): void
 	{
-		if (null === $source) {
-			$source = $_POST;
-		}
+		$source ??= $_POST;
 
 		if (!empty($source['code'])) {
 			$source['code'] = strtoupper($source['code']);
 		}
-
-		$source['archived'] = !empty($source['archived']);
 
 		parent::importForm($source);
 	}

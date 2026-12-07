@@ -10,17 +10,6 @@ if (!DESKTOP_CONFIG_FILE) {
 	throw new UserException('Cette page est désactivée');
 }
 
-function has_command(string $command) {
-	if (PHP_OS_FAMILY === 'Windows') {
-		$result = strtok(Utils::quick_exec('where ' . $command) ?? '', "\n");
-	}
-	else {
-		$result = Utils::quick_exec('which ' . $command);
-	}
-
-	return trim((string)$result) !== '';
-}
-
 $csrf_key = 'desktop_config';
 $config = Config::getInstance();
 $win = PHP_OS_FAMILY === 'Windows';
@@ -63,14 +52,13 @@ $first_admin_user = Users::getFirstAdmin();
 
 $pdf_commands = [
 	'auto'        => 'Automatique',
-	'prince'      => 'PrinceXML (recommandé)',
+	'prince'      => 'Prince (recommandé)',
 	'chromium'    => 'Chromium (recommandé)',
-	'weasyprint'  => 'Weasyprint',
-	'wkhtmltopdf' => 'wkhtmltopdf',
+	'weasyprint'  => 'Weasyprint (fonctionne moins bien)',
 ];
 
-foreach (['prince', 'chromium', 'chrome', 'weasyprint', 'wkhtmltopdf'] as $cmd) {
-	if (!has_command($cmd)) {
+foreach (['prince', 'chromium', 'weasyprint'] as $cmd) {
+	if (!Exec::findCommand($cmd)) {
 		unset($pdf_commands[$cmd]);
 	}
 }
@@ -79,7 +67,7 @@ $conversion_commands = ['mupdf', 'ssconvert', 'ffmpeg'];
 $available_conversion_commands = [];
 
 foreach ($conversion_commands as $cmd) {
-	if (has_command($cmd)) {
+	if (Exec::findCommand($cmd)) {
 		$available_conversion_commands[] = $cmd;
 	}
 }

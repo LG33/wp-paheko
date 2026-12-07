@@ -10,9 +10,11 @@ parameters:
       - ../build/windows
     excludePaths:
       - ../src/include/lib/KD2
+      - ../build/windows/install_dir
     reportUnmatchedIgnoredErrors: false
     ignoreErrors:
         - '#Access to protected property Paheko\\Entities#'
+        - '#Access to protected property Paheko\\Config::#'
         - '#Access to an undefined property Paheko\\Entities\\Users\\User#'
         - '#Access to an undefined property KD2\\DB\\AbstractEntity#'
         - '#but returns KD2\\DB\\AbstractEntity#'

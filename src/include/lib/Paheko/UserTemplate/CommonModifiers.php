@@ -47,6 +47,7 @@ class CommonModifiers
 		'strval' => [null],
 		'protect_contact' => ['string+', '?string'],
 		'markdown' => ['?string+'],
+		'money_int' => ['scalar+'],
 		'money' => ['?numeric', 'bool', 'bool', 'bool'],
 		'money_raw' => ['?numeric', 'bool'],
 		'money_currency' => ['?numeric', 'bool', 'bool', 'bool'],
@@ -54,6 +55,7 @@ class CommonModifiers
 		'money_currency_html' => ['?numeric', 'bool', 'bool'],
 		'relative_date' => ['?DateTimeInterface|string|int', 'bool'],
 		'relative_date_short' => ['?DateTimeInterface|string|int', 'bool'],
+		'relative_date_count' => ['?DateTimeInterface|string|int'],
 		'date_short' => ['?DateTimeInterface|string|int', 'bool'],
 		'date_long' => ['?DateTimeInterface|string|int', 'bool'],
 		'date_hour' => ['?DateTimeInterface|string|int', 'bool'],
@@ -61,6 +63,7 @@ class CommonModifiers
 		'size_in_bytes' => ['callback' => [Utils::class, 'format_bytes'], 'types' => ['?numeric']],
 		'weight' => ['callback' => [Utils::class, 'format_weight'], 'types' => ['?numeric', 'bool', 'bool']],
 		'weightval' => ['callback' => [Utils::class, 'weightToInteger'], 'types' => ['?numeric']],
+		'unit' => ['callback' => [Utils::class, 'format_unit'], 'types' => ['?numeric', 'string', 'bool', 'bool']],
 		'typo' => ['string+'],
 		'css_hex_to_rgb' => ['string'],
 		'css_hex_extract_hsv' => ['string'],
@@ -68,6 +71,7 @@ class CommonModifiers
 		'format_phone_number' => ['string+'],
 		'get_country_name' => ['callback' => [Utils::class, 'getCountryName']],
 		'str_getcsv' => ['string+', 'string', 'string', 'string'],
+		'highlight_search_snippet' => ['string+'],
 	];
 
 	static public function strval($value): string
@@ -100,10 +104,26 @@ class CommonModifiers
 		}
 	}
 
+	static public function highlight_search_snippet(string $str): string
+	{
+		$str = strtr($str, ['&lt;mark&gt;' => '<mark>', '&lt;/mark&gt;' => '</mark>']);
+		return $str;
+	}
+
 	static public function markdown($str): string
 	{
 		$md = new Markdown(null, null);
 		return $md->render($str);
+	}
+
+	static public function money_int($value): int
+	{
+		try {
+			return Utils::moneyToInteger($value, true);
+		}
+		catch (\InvalidArgumentException $e) {
+			throw new UserException($e->getMessage(), 0, $e);
+		}
 	}
 
 	static public function money($number, bool $hide_empty = true, bool $force_sign = false, bool $html = false): string
@@ -133,7 +153,8 @@ class CommonModifiers
 		$out = self::money($number, $hide_empty, $force_sign, $html);
 
 		if ($out !== '') {
-			$out .= ($html ? '&nbsp;' : ' ') . Config::getInstance()->get('currency');
+			$currency = Config::getInstance()->getCurrencySymbol();
+			$out .= ($html ? '&nbsp;' : ' ') . $currency;
 		}
 
 		return $out;
@@ -297,6 +318,33 @@ class CommonModifiers
 		}
 
 		return $day;
+	}
+
+	static public function relative_date_count($ts): string
+	{
+		if (null === $ts) {
+			return '';
+		}
+
+		$date = Utils::parseDateTime($ts);
+
+		$diff = (new \DateTime)->diff($date);
+
+		if ($diff->y) {
+			return $diff->y === 1 ? 'une année' : sprintf('%d années', $diff->y);
+		}
+		elseif ($diff->m) {
+			return $diff->m === 1 ? 'un mois' : sprintf('%d mois', $diff->m);
+		}
+		elseif ($diff->d) {
+			return $diff->d === 1 ? 'un jour' : sprintf('%d jours', $diff->d);
+		}
+		elseif ($diff->h) {
+			return $diff->h === 1 ? 'une heure' : sprintf('%d heures', $diff->h);
+		}
+		else {
+			return '< 1 heure';
+		}
 	}
 
 	static public function typo($str, $locale = 'fr')

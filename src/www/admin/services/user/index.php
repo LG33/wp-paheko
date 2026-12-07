@@ -17,17 +17,6 @@ if (!$user) {
 	throw new UserException("Ce membre est introuvable");
 }
 
-$form->runIf($session->canAccess($session::SECTION_USERS, $session::ACCESS_WRITE) && null !== qg('paid') && qg('su_id'), function () {
-	$su = Services_User::get((int) qg('su_id'));
-
-	if (!$su) {
-		throw new UserException("Cette inscription est introuvable");
-	}
-
-	$su->paid = (bool)qg('paid');
-	$su->save();
-}, null, ADMIN_URL . 'services/user/?id=' . $user_id);
-
 $only = (int)qg('only') ?: null;
 
 if ($after = qg('after')) {

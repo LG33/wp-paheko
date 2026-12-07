@@ -14,11 +14,11 @@
 		</td>
 		<td>
 			{if $row.type == Log::LOGIN_FAIL && $row.details.otp}
-			<strong>Code OTP erroné</strong><br />
+			<strong>Erreur à la double authentification (code OTP erroné)</strong><br />
 			{elseif $row.type == Log::LOGIN_SUCCESS && $row.details.otp}
-			<strong>(avec code OTP)</strong><br />
+			<strong>(avec double authentification réussie)</strong><br />
 			{/if}
-			{if $row.type == Log::LOGIN_FAIL || $row.type == Log::LOGIN_SUCCESS || $row.type == Log::LOGIN_RECOVER}
+			{if $row.type == Log::LOGIN_FAIL || $row.type == Log::LOGIN_SUCCESS || $row.type == Log::LOGIN_RECOVER || $row.type === Log::LOGIN_REMEMBER_ME}
 				{$row.details.user_agent}
 			{elseif $row.type == Log::LOGIN_AS}
 				"{$row.details.admin}" s'est connecté à la place du membre
@@ -31,7 +31,7 @@
 				<small class="help">(ID = {$row.details.id})</small>
 			{/if}
 		</td>
-		<td>{$row.ip_address}</td>
+		<td>{display_ip_address ip=$row.ip_address}</td>
 		<td class="actions">
 		</td>
 	</tr>

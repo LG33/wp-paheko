@@ -7,10 +7,11 @@ use KD2\HTTP;
 use KD2\SimpleDiff;
 use KD2\Smartyer;
 use KD2\Translate;
-use Paheko\Users\Session;
 use Paheko\Entities\Accounting\Account;
 use Paheko\Entities\Users\Category;
 use Paheko\Entities\Users\User;
+use Paheko\Services\Services;
+use Paheko\Users\Session;
 use Paheko\UserTemplate\CommonModifiers;
 use Paheko\UserTemplate\CommonFunctions;
 use Paheko\Files\Files;
@@ -80,7 +81,7 @@ class Template extends Smartyer
 
 		header('Content-type: application/pdf');
 		header(sprintf('Content-Disposition: attachment; filename="%s.pdf"', Utils::safeFileName($title ?: 'Page')));
-		Utils::streamPDF($out);
+		(new PDF($out))->stream();
 		return $this;
 	}
 
@@ -141,11 +142,15 @@ class Template extends Smartyer
 			$session = Session::getInstance();
 			$config = Config::getInstance();
 			$this->assign('config', $config);
+			$this->assign('org_full_address', $config->getFullAddress());
+			$this->assign('currency_symbol', $config->getCurrencySymbol());
 			$this->assign('site_url', $config->getSiteURL());
+			$this->assign('pdf_enabled', PDF::isSupported());
 		}
 		else {
 			$this->assign('config', null);
 			$this->assign('site_url', null);
+			$this->assign('currency_symbol', null);
 		}
 
 		$is_logged = $session ? $session->isLogged() : null;
@@ -184,6 +189,30 @@ class Template extends Smartyer
 		$this->register_function('plugin_url', ['Paheko\Utils', 'plugin_url']);
 		$this->register_function('diff', [$this, 'diff']);
 		$this->register_function('display_permissions', [$this, 'displayPermissions']);
+		$this->register_function('display_subscription_status', function (array $params): string {
+			$status = Services::getSubscriptionStatus($params['subscription']);
+			return CommonFunctions::tag(['label' => $status[0], 'status' => $status[1]]);
+		});
+		$this->register_function('display_ip_address', function (array $params): string {
+			$ip = $params['ip'] ?? '';
+			$l = strlen('ipcrypt:');
+
+			if (substr($ip, 0, $l) !== 'ipcrypt:') {
+				return $ip;
+			}
+
+			$ip = substr($ip, $l);
+
+			$out = sprintf('<a href="%s" target="_dialog" class="identicon" title="%s" data-encrypted-ip="%s">',
+				Utils::getLocalUrl('!ip_decrypt.php?ip=' . rawurlencode($ip)),
+				'Adresse IP protégée, cliquez pour la déchiffrer',
+				htmlspecialchars($ip)
+			);
+
+			$out .= \KD2\Graphics\SVG\Avatar::identicon($ip, 96, 24);
+			$out .= '</a>';
+			return $out;
+		});
 
 		$this->register_function('csrf_field', function ($params) {
 			return Form::tokenHTML($params['key']);
@@ -234,10 +263,6 @@ class Template extends Smartyer
 					$m[1]
 				);
 			}, $str);
-		});
-
-		$this->register_modifier('restore_snippet_markup', function ($str) {
-			return preg_replace('!&lt;(/?mark)&gt;!', '<$1>', $str);
 		});
 
 		$this->register_modifier('html_hidden_inputs', [self::class, 'htmlHiddenInputs']);

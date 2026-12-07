@@ -594,7 +594,7 @@ class DynamicFields
 	{
 		$fields = array_filter(
 			$this->_fields,
-			fn ($a, $b) => !empty($a->list_table) || $a->isName() || $a->isNumber(),
+			fn ($a, $b) => !empty($a->list_table) || $a->isName(),
 			ARRAY_FILTER_USE_BOTH
 		);
 
@@ -636,7 +636,7 @@ class DynamicFields
 
 			$line = sprintf('%s %s', $db->quoteIdentifier($key), $type);
 
-			if ($type == 'TEXT' && $cfg->type != 'password') {
+			if ($type === 'TEXT' && $cfg->type !== 'password') {
 				$line .= ' COLLATE NOCASE';
 			}
 
@@ -762,26 +762,48 @@ class DynamicFields
 	public function rebuildView(string $table_name = User::TABLE): void
 	{
 		$db = DB::getInstance();
-		$virtual_fields = [];
+		$view_name = $table_name . '_view';
+		$db->exec($this->getViewStatement($table_name, $view_name));
+	}
 
-		foreach ($this->fieldsByType('virtual') as $field) {
-			$virtual_fields[] = sprintf('(%s) AS %s', $field->sql, $field->name);
+	public function getViewStatement(string $table_name, string $view_name, bool $temp = false): string
+	{
+		$db = DB::getInstance();
+		$columns = array_keys(DynamicField::SYSTEM_FIELDS);
+
+		foreach ($this->_fields as $field) {
+			if ($field->isPassword()) {
+				// Don't escape, or column filtering for TEMP view won't work
+				$columns[] = $field->name;
+			}
+			elseif ($field->type === 'virtual') {
+				$columns[] = sprintf('(%s) AS %s', $field->sql, $db->quoteIdentifier($field->name));
+			}
+			else {
+				$columns[] = $db->quoteIdentifier($field->name);
+			}
 		}
 
-		$virtual_fields = implode(', ', $virtual_fields);
+		if ($temp) {
+			foreach ($columns as &$column) {
+				// Omit protected fields from TEMP view
+				if (in_array($column, DynamicField::SECRET_FIELDS)) {
+					$column = sprintf('NULL AS %s', $column);
+				}
+			}
 
-		if (strlen($virtual_fields)) {
-			$virtual_fields = ', ' . $virtual_fields;
+			unset($column);
 		}
 
-		$sql = sprintf('
-			DROP VIEW IF EXISTS %s_view;
-			CREATE VIEW IF NOT EXISTS %1$s_view
-			AS
-				SELECT * %s
-				FROM %1$s;
-			', $table_name, $virtual_fields);
-		$db->exec($sql);
+		$columns = implode(', ', $columns);
+
+		return sprintf('DROP VIEW IF EXISTS %s; '
+			. 'CREATE %s VIEW IF NOT EXISTS %1$s AS SELECT %s FROM %s;',
+			$view_name,
+			$temp ? 'TEMP' : '',
+			$columns,
+			$table_name
+		);
 	}
 
 	/**
@@ -984,12 +1006,18 @@ class DynamicFields
 			$this->rebuildUsersTable($copy);
 		}
 		elseif ($rebuild_view && $allow_rebuild) {
+			// Rebuild VIEW (note: view is also rebuilt within rebuildUsersTable)
 			$this->rebuildView();
 		}
 
 		$db->commitSchemaUpdate();
 
 		$this->reload();
+	}
+
+	public function rebuild(): void
+	{
+		$this->rebuildUsersTable(array_keys($this->_fields));
 	}
 
 	public function setOrderAll(array $order)

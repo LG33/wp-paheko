@@ -1,3 +1,7 @@
+<?php
+assert(isset($s));
+$is_admin = $s->getAdvancedSearch()->isAdmin();
+?>
 {include file="_head.tpl" title=$title current="acc"}
 
 <nav class="tabs">
@@ -43,7 +47,7 @@
 					<td></td>
 				{elseif $key == 'id'}
 					<td class="num">
-						{link href="!acc/transactions/details.php?id=%d"|args:$value label="#%d"|args:$value}
+						{link href="!acc/transactions/details.php?id=%d"|args:$value label=$value}
 					</td>
 				{elseif $key == 'credit' || $key == 'debit'}
 					<td class="money">
@@ -56,6 +60,8 @@
 				<td>
 					{if $key === 'date'}
 						{$value|date_short}
+					{elseif $key === 'created'}
+						{$value|date_short:true}
 					{elseif $column.type === 'boolean'}
 						{if $value === null}
 							—
@@ -127,6 +133,8 @@
 
 	<?php
 	$id_column = array_search('id', $header, true);
+	$debit_column = array_search('debit', $header, true);
+	$credit_column = array_search('credit', $header, true);
 	$id_line_column = array_search('id_line', $header, true);
 	$colspan = count($header) + 1;
 	$prev_id = null;
@@ -156,8 +164,10 @@
 				{foreach from=$row key="key" item="value"}
 					{if $prev_id == $id && $key === $id_column}
 						<td></td>
+					{elseif $key === $credit_column || $key === $debit_column}
+						<td class="money">{$value|escape|money_html:false}</td>
 					{elseif $id_column === $key}
-						<td class="num">{link href="!acc/transactions/details.php?id=%d"|args:$value label="#%d"|args:$value}</td>
+						<td class="num">{link href="!acc/transactions/details.php?id=%d"|args:$value label=$value}</td>
 					{else}
 						<td>{$value}</td>
 					{/if}

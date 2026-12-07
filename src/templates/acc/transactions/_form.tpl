@@ -37,7 +37,7 @@ $is_quick = count(array_intersect_key($_GET, array_flip(['a', 'l', 'd', 't', 'ac
 			<dl>
 				<dt>Écritures d'origine</dt>
 				{foreach from=$payoff.transactions item="t"}
-					<dd>{link class="num" href="!acc/transactions/details.php?id=%d"|args:$t.id label="#%d"|args:$t.id} — {$t.label} — {$t->sum()|money_currency|raw}</dd>
+					<dd>{link class="num" href="!acc/transactions/details.php?id=%d"|args:$t.id label=$t.id} — {$t.label} — {$t->sum()|money_currency|raw}</dd>
 				{/foreach}
 				{input type="checkbox" name="mark_paid" value="1" default="1" label="Marquer ces écritures comme réglées"}
 			</dl>

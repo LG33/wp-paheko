@@ -41,7 +41,7 @@ if ($share->password) {
 
 $file = $share->file();
 
-if (!$file) {
+if (!$file || $file->trash) {
 	throw new UserException('Ce fichier n\'existe pas.', 404);
 }
 

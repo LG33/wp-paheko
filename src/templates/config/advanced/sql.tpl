@@ -115,7 +115,7 @@
 			<tr>
 				{foreach from=$row key="key" item="value"}
 				<td>
-					{if null == $value}
+					{if null === $value}
 						<em>NULL</em>
 					{elseif ($fk = $foreign_keys[$key] ?? null) && $fk.to}
 						{link href="?table=%s&only[%s]=%s"|args:$fk.table:$fk.to:$value label=$value class="num"}

@@ -3,10 +3,14 @@
 namespace Paheko;
 
 use KD2\ErrorManager;
-use KD2\Security;
 use KD2\Form;
+use KD2\HTTP\URL;
+use KD2\HTTP;
+use KD2\Security;
 use KD2\Translate;
 use KD2\DB\EntityManager;
+use KD2\Security\WAF;
+use KD2\Security\WAF_Exception;
 use Paheko\Web\Cache as WebCache;
 
 $start_timer = microtime(true);
@@ -59,16 +63,22 @@ function paheko_version()
 	return $version;
 }
 
-function paheko_manifest()
+function paheko_manifest(): ?string
 {
-	$file = __DIR__ . '/../../manifest.uuid';
+	static $id = 'unset';
 
-	if (@file_exists($file))
-	{
-		return substr(trim(file_get_contents($file)), 0, 10);
+	if ($id !== 'unset') {
+		return $id;
 	}
 
-	return false;
+	$file = __DIR__ . '/../../manifest.uuid';
+	$id = null;
+
+	if (@file_exists($file)) {
+		$id = substr(trim(file_get_contents($file)), 0, 10);
+	}
+
+	return $id;
 }
 
 
@@ -83,7 +93,7 @@ if (!defined('\SQLITE3_OPEN_READWRITE')) {
 
 // Configuration externalisée
 if (null !== CONFIG_FILE && file_exists(CONFIG_FILE)) {
-	require CONFIG_FILE;
+	require_once CONFIG_FILE;
 }
 
 // Configuration par défaut, si les constantes ne sont pas définies dans CONFIG_FILE
@@ -134,7 +144,7 @@ if (!defined('Paheko\WWW_URI')) {
 $host = null;
 
 if (!defined('Paheko\WWW_URL')) {
-	$host = \KD2\HTTP::getHost();
+	$host = URL::getHost();
 }
 
 if (WWW_URI === null || (!empty($host) && $host == 'host.unknown')) {
@@ -153,7 +163,7 @@ if (WWW_URI === null || (!empty($host) && $host == 'host.unknown')) {
 }
 
 if (!defined('Paheko\WWW_URL') && $host !== null) {
-	define('Paheko\WWW_URL', \KD2\HTTP::getScheme() . '://' . $host . WWW_URI);
+	define('Paheko\WWW_URL', URL::getScheme() . '://' . $host . WWW_URI);
 }
 
 static $default_config = [
@@ -182,6 +192,7 @@ static $default_config = [
 	'HTTP_LOG_FILE'         => null,
 	'WEBDAV_LOG_FILE'       => null,
 	'WOPI_LOG_FILE'         => null,
+	'WAF_LOG_FILE'          => DATA_ROOT . '/waf.log.csv',
 	'ENABLE_UPGRADES'       => true,
 	'USE_CRON'              => false,
 	'ENABLE_XSENDFILE'      => false,
@@ -213,6 +224,7 @@ static $default_config = [
 	'API_PASSWORD'          => null,
 	'EXECUTION_JAIL'        => null, // FIXME: set to 'bubblewrap' for 1.4.0
 	'PDF_COMMAND'           => 'auto',
+	'PRINCE_LICENSE_FILE'   => null,
 	'PDF_USAGE_LOG'         => null,
 	'SQL_DEBUG'             => null,
 	'ENABLE_PROFILER'       => false,
@@ -232,9 +244,15 @@ static $default_config = [
 	'WOPI_DISCOVERY_URL'    => null,
 	'SQLITE_JOURNAL_MODE'   => 'TRUNCATE',
 	'LOCAL_ADDRESSES_ROOT'  => null,
-	'DONATE_URL'            => 'https://paheko.cloud/don/',
-	'OPEN_BASEDIR'          => null,
+	'DONATE_URL'            => 'https://payer.paheko.cloud/',
+	'OPEN_BASEDIR'          => 'auto',
+	'DETECT_SUSPICIOUS_IPS' => true,
+	'BRINDILLE_ALLOWED_EXTERNAL_HOSTS' => [],
 ];
+
+if (defined('WPINC')) {
+	$default_config['OPEN_BASEDIR'] = null;
+}
 
 foreach ($default_config as $const => $value)
 {
@@ -297,6 +315,7 @@ const USER_TEMPLATES_CACHE_ROOT = CACHE_ROOT . '/utemplates';
 const STATIC_CACHE_ROOT = CACHE_ROOT . '/static';
 const SHARED_USER_TEMPLATES_CACHE_ROOT = SHARED_CACHE_ROOT . '/utemplates';
 const SMARTYER_CACHE_ROOT = SHARED_CACHE_ROOT . '/compiled';
+const MODULES_ROOT = ROOT . '/modules';
 
 // Used to get around some providers misconfiguration issues
 if (isset($_SERVER['HTTP_X_OVHREQUEST_ID'])) {
@@ -314,15 +333,19 @@ if (ENABLE_PROFILER) {
 
 // Open_basedir hardening, but only in a web context
 if (OPEN_BASEDIR && PHP_SAPI !== 'cli') {
+	paheko_manifest(); // Load manifest version, it won't be available later
 	$paths = explode(':', OPEN_BASEDIR);
 
 	if (isset($paths[0]) && $paths[0] === 'auto') {
 		unset($paths[0]);
-		$paths = array_merge($paths, [ROOT,
+		$paths = array_merge($paths, [
+			sys_get_temp_dir(),
+			session_save_path(),
+			ROOT,
 			// Just in case KD2 is a symlink
 			ROOT . '/include/lib/KD2',
 			// Same with modules
-			ROOT . '/modules',
+			MODULES_ROOT,
 			DATA_ROOT,
 			BACKUPS_ROOT,
 			CACHE_ROOT,
@@ -330,7 +353,6 @@ if (OPEN_BASEDIR && PHP_SAPI !== 'cli') {
 			PLUGINS_ROOT,
 			WebCache::getRoot(),
 			LOCAL_ADDRESSES_ROOT,
-			sys_get_temp_dir(),
 		]);
 
 		if (FILE_STORAGE_BACKEND === 'FileSystem') {
@@ -361,17 +383,27 @@ if (OPEN_BASEDIR && PHP_SAPI !== 'cli') {
 	ini_set('open_basedir', ltrim($basedir, PATH_SEPARATOR));
 }
 
-// PHP devrait être assez intelligent pour chopper la TZ système mais nan
-// il sait pas faire (sauf sur Debian qui a le bon patch pour ça), donc pour
-// éviter le message d'erreur à la con on définit une timezone par défaut
-if (!ini_get('date.timezone') || ini_get('date.timezone') === 'UTC') {
-	if (($tz = @date_default_timezone_get()) && $tz !== 'UTC') {
-		ini_set('date.timezone', $tz);
-	}
-	else {
-		ini_set('date.timezone', 'Europe/Paris');
-	}
+// PHP is not always clever enough to get the timezone from the local system
+// (except on Debian which has a patch)
+// see https://bugs.debian.org/cgi-bin/bugreport.cgi?bug=730771
+// and https://salsa.debian.org/php-team/php/-/blob/debian/main/8.5/debian/patches/0020-Use-system-timezone.patch
+$tz = ini_get('date.timezone');
+
+if (!$tz
+	|| $tz === 'UTC') {
+	// Try to get timezone (Debian patch)
+	$tz = @date_default_timezone_get();
 }
+
+// Default to Europe/Paris
+if (!$tz || $tz === 'UTC') {
+	$tz = 'Europe/Paris';
+}
+
+// This is overwritten by the configured timezone later, but PHP
+// requires a timezone to be set before that in some cases
+ini_set('date.timezone', $tz);
+date_default_timezone_set($tz);
 
 class ValidationException extends UserException
 {
@@ -423,28 +455,11 @@ ErrorManager::setProductionErrorTemplate(defined('Paheko\ERRORS_TEMPLATE') && ER
 	<p><a href="' . WWW_URL . '">&larr; Retour à la page d\'accueil</a></p>
 	</body></html>');
 
-ErrorManager::setHtmlHeader('<!DOCTYPE html><html><head><meta charset="utf-8" /><style type="text/css">
-	body { font-family: sans-serif; background: #fff; } * { margin: 0; padding: 0; }
-	u, code b, i, h3 { font-style: normal; font-weight: normal; text-decoration: none; }
-	#icn { color: #fff; font-size: 2em; float: right; margin: 1em; padding: 1em; background: #900; border-radius: 50%; }
-	section header { background: #fdd; padding: 1em; }
-	section article { margin: 1em; }
-	section article h3, section article h4 { font-size: 1em; font-family: mono; }
-	code { border: 1px dotted #ccc; display: block; }
-	code b { margin-right: 1em; color: #999; }
-	code u { background: #fcc; display: inline-block; width: 100%; }
-	table { border-collapse: collapse; margin: 1em; } td, th { border: 1px solid #ccc; padding: .2em .5em; text-align: left; 
-	vertical-align: top; }
-	input { padding: .3em; margin: .5em; font-size: 1.2em; cursor: pointer; }
-</style></head><body>
-<pre id="icn"> \__/<br /> (xx)<br />//||\\\\</pre>
-<section>
-	<article>
-	<h1>Une erreur s\'est produite</h1>
-	<if(report)><form method="post" action="{$report_url}"><p><input type="hidden" name="report" value="{$report_json}" /><input type="submit" value="Rapporter l\'erreur aux développeur⋅euses de Paheko &rarr;" /></p></form></if>
-	</article>
-</section>
-');
+if (SHOW_ERRORS) {
+	ErrorManager::setDeveloperReportMessage('<strong>Avant de rapporter une erreur, vérifiez que celle-ci n\'a pas déjà été signalée&nbsp;!</strong>
+		<a href="https://fossil.kd2.org/paheko/wiki?name=Rapporter%20un%20bug" style="border: 1px solid #ccc; border-radius: .2em; padding: .2em .5em; display: inline-block; background: #eee">Comment signaler un bug&nbsp;?</a></p><p>
+		<small>Pour rapporter l\'erreur, merci d\'envoyer l\'intégralité de cette page, par exemple en faisant une impression en PDF.</small>');
+}
 
 function user_error(UserException $e)
 {
@@ -458,12 +473,13 @@ function user_error(UserException $e)
 	}
 
 	try {
+		if ($e->getCode() >= 400
+			&& !headers_sent()) {
+			header(sprintf('HTTP/1.1 %d %s', $e->getCode(), HTTP::CODES[$e->getCode()] ?? 'Unknown'), true, $e->getCode());
+		}
+
 		// Flush any previous output, such as module HTML code etc.
 		@ob_end_clean();
-
-		if ($e->getCode() >= 400) {
-			http_response_code($e->getCode());
-		}
 
 		// Don't use Template class as there might be an error there due do the context (eg. install/upgrade)
 		$tpl = new \KD2\Smartyer(ROOT . '/templates/error.tpl');
@@ -491,6 +507,50 @@ function ngettext(string $singular, string $plural, int $count): string
 if (REPORT_USER_EXCEPTIONS < 2) {
 	// Message d'erreur simple pour les erreurs de l'utilisateur
 	ErrorManager::setCustomExceptionHandler('\Paheko\UserException', '\Paheko\user_error');
+}
+
+// Scan request for any intrusion attempt
+try {
+	WAF::scan();
+}
+catch (WAF_Exception $e) {
+	$log = sprintf("[%s] %s [User-Agent: %s] [IP: %s] [URL: %s] [Host: %s]\n",
+		date('d/m/Y H:i:s'),
+		$e->getMessage(),
+		$_SERVER['HTTP_USER_AGENT'] ?? '',
+		Utils::getIP(),
+		$_SERVER['REQUEST_URI'] ?? '',
+		$_SERVER['HTTP_HOST'] ?? ($_SERVER['SERVER_NAME'] ?? '')
+	);
+
+	// Don't keep too much logs
+	if (WAF_LOG_FILE
+		&& @file_exists(WAF_LOG_FILE)
+		&& @filesize(WAF_LOG_FILE) > 1024*1024) {
+		@rename(WAF_LOG_FILE, WAF_LOG_FILE . '.1');
+	}
+
+	if (WAF_LOG_FILE) {
+		$log = [
+			date('d/m/Y H:i:s'),
+			$e->getMessage(),
+			$_SERVER['HTTP_USER_AGENT'] ?? '',
+			Utils::getIP(),
+			$_SERVER['REQUEST_URI'] ?? '',
+			$_SERVER['HTTP_HOST'] ?? ($_SERVER['SERVER_NAME'] ?? '')
+		];
+
+		$fp = fopen(WAF_LOG_FILE, 'a');
+
+		if (!@filesize(WAF_LOG_FILE)) {
+			fputcsv($fp, ['date', 'message', 'user_agent', 'ip', 'url', 'host'], ',', '"', '\'');
+		}
+
+		fputcsv($fp, $log, ',', '"', '\'');
+		fclose($fp);
+	}
+
+	throw new UserException('Requête bloquée par le pare-feu de sécurité', 400, $e);
 }
 
 // Clé secrète utilisée pour chiffrer les tokens CSRF etc.
@@ -524,6 +584,15 @@ if (!isset($_SERVER['PHP_AUTH_USER'], $_SERVER['PHP_AUTH_PW']) && !empty($_SERVE
 	@list($_SERVER['PHP_AUTH_USER'], $_SERVER['PHP_AUTH_PW']) = explode(':', base64_decode(substr($_SERVER['HTTP_AUTHORIZATION'], 6)));
 }
 
+// Validate HTTP Host header for local install (against DNS rebinding attack)
+if (DESKTOP_CONFIG_FILE) {
+	$host = $_SERVER['HTTP_HOST'] ?? '??';
+
+	if (!preg_match('/^(?:127\.0\.0\.\d+|::1|(?:[a-z0-9.]+\.)?localhost)(?::\d+)?$/', $host)) {
+		throw new UserException('Votre installation locale n\'utilise pas une adresse locale (127.0.0.1 ou localhost) : ' . $host);
+	}
+}
+
 // Check if we need to redirect to install or upgrade pages
 if (!defined('Paheko\SKIP_STARTUP_CHECK')) {
 	if (!DB::isInstalled()) {
@@ -551,4 +620,10 @@ if (!defined('Paheko\SKIP_STARTUP_CHECK')) {
 	if (Config::getInstance()->timezone) {
 		@date_default_timezone_set(Config::getInstance()->timezone);
 	}
+}
+
+if (function_exists('putenv')) {
+	// This is for SQLite, as its localtime modifier is just calling
+	// the OS-level localtime function which depends on the TZ env variable.
+	@putenv('TZ=' . date_default_timezone_get());
 }

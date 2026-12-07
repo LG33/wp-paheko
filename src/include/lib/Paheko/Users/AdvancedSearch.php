@@ -6,8 +6,10 @@ use Paheko\DynamicList;
 use Paheko\Users\DynamicFields;
 use Paheko\AdvancedSearch as A_S;
 use Paheko\DB;
+use Paheko\Users\Session;
 use Paheko\Utils;
 use Paheko\UserException;
+use Paheko\UserTemplate\CommonFunctions;
 
 class AdvancedSearch extends A_S
 {
@@ -56,41 +58,11 @@ class AdvancedSearch extends A_S
 			'select'   => $fields::getNumberFieldSQL('u'),
 		];
 
-		$columns['is_parent'] = [
-			'label' => 'Est responsable',
-			'type' => 'boolean',
-			'null' => false,
-			'select' => 'CASE WHEN u.is_parent = 1 THEN \'Oui\' ELSE \'Non\' END',
-			'where' => 'u.is_parent %s',
-		];
-
-		$columns['is_child'] = [
-			'label' => 'Est rattaché',
-			'type' => 'boolean',
-			'null' => false,
-			'select' => 'CASE WHEN u.id_parent IS NOT NULL THEN \'Oui\' ELSE \'Non\' END',
-			'where' => 'u.id_parent IS NOT NULL %s',
-		];
-
-		$columns['has_password'] = [
-			'label' => 'A un mot de passe',
-			'type' => 'boolean',
-			'null' => false,
-			'select' => 'CASE WHEN u.password IS NOT NULL THEN \'Oui\' ELSE \'Non\' END',
-			'where' => 'u.password IS NOT NULL %s',
-		];
-
 		foreach ($fields->all() as $name => $field)
 		{
 			// Skip password/number as it's already in the list
 			if ($field->isPassword()
 				|| $field->isNumber()) {
-				continue;
-			}
-
-			// Skip fields where you don't have access
-			// Note that this doesn't block access to fields using existing saved searches
-			if ($this->session && !$this->session->canAccess($this->session::SECTION_USERS, $field->management_access_level)) {
 				continue;
 			}
 
@@ -104,32 +76,43 @@ class AdvancedSearch extends A_S
 				'where'  => sprintf('%s.%s %%s', $field->hasSearchCache() ? 'us' : 'u', $identifier),
 			];
 
+			// Mark as restricted if user cannot search on this field
+			if ($this->session
+				&& !$this->session->canAccess($this->session::SECTION_USERS, $field->management_access_level)) {
+				$column['restricted'] = true;
+			}
+
 			if ($fields->isText($name)) {
 				$column['order'] = sprintf('%s COLLATE U_NOCASE %%s', $identifier);
 			}
 
-			if ($field->type == 'checkbox') {
+			if ($field->type === 'checkbox') {
 				$column['type'] = 'boolean';
 				$column['null'] = false;
 			}
-			elseif ($field->type == 'boolean') {
+			elseif ($field->type === 'boolean') {
 				$column['type'] = 'boolean';
 			}
-			elseif ($field->type == 'select')
+			elseif ($field->type === 'select')
 			{
 				$column['type'] = 'enum';
 				$column['values'] = array_combine($field->options, $field->options);
 			}
-			elseif ($field->type == 'multiple')
+			elseif ($field->type === 'multiple')
 			{
 				$column['type'] = 'bitwise';
 				$column['values'] = $field->options;
 			}
-			elseif ($field->type == 'date' || $field->type == 'datetime')
+			elseif ($field->type === 'country')
+			{
+				$column['type'] = 'enum';
+				$column['values'] = Utils::getCountryList();
+			}
+			elseif ($field->type === 'date' || $field->type === 'datetime')
 			{
 				$column['type'] = 'date';
 			}
-			elseif ($field->type == 'number')
+			elseif ($field->type === 'number')
 			{
 				$column['type'] = 'integer';
 			}
@@ -153,7 +136,7 @@ class AdvancedSearch extends A_S
 				$column['type'] = $type;
 				$column['null'] = $field->hasNullValues();
 			}
-			elseif ($field->type == 'tel') {
+			elseif ($field->type === 'tel') {
 				$column['type'] = 'tel';
 			}
 
@@ -166,6 +149,21 @@ class AdvancedSearch extends A_S
 			unset($columns[$names[0]]);
 		}
 
+		$columns['date_login'] = [
+			'label' => 'Date de dernière connexion',
+			'type'  => 'date',
+			'where' => 'date(date_login) %s',
+			'null'  => true,
+			'hr_before' => true,
+		];
+
+		$columns['date_updated'] = [
+			'label' => 'Date de modification de la fiche',
+			'type'  => 'date',
+			'where' => 'date(date_updated) %s',
+			'null'  => true,
+		];
+
 		$columns['id_category'] = [
 			'label'  => 'Catégorie',
 			'type'   => 'enum',
@@ -173,14 +171,41 @@ class AdvancedSearch extends A_S
 			'values' => $db->getAssoc('SELECT id, name FROM users_categories ORDER BY name COLLATE U_NOCASE;'),
 			'select' => '(SELECT name FROM users_categories WHERE id = id_category)',
 			'where'  => 'id_category %s',
+			'hr_before' => true,
 		];
 
 		$columns['hidden'] = [
-			'label'  => 'Membre d\'une catégorie cachée',
+			'label'  => 'Est membre d\'une catégorie cachée',
 			'type'   => 'boolean',
 			'null'   => false,
 			'select' => 'CASE WHEN id_category IN (SELECT id FROM users_categories WHERE hidden = 1) THEN \'Oui\' ELSE \'Non\' END',
 			'where'  => 'id_category IN (SELECT id FROM users_categories WHERE hidden = 1) %s',
+		];
+
+		$columns['is_parent'] = [
+			'label' => 'Est référent',
+			'type' => 'boolean',
+			'null' => false,
+			'select' => 'CASE WHEN u.is_parent = 1 THEN \'Oui\' ELSE \'Non\' END',
+			'where' => 'u.is_parent %s',
+			'hr_before' => true,
+		];
+
+		$columns['is_child'] = [
+			'label' => 'Est rattaché',
+			'type' => 'boolean',
+			'null' => false,
+			'select' => 'CASE WHEN u.id_parent IS NOT NULL THEN \'Oui\' ELSE \'Non\' END',
+			'where' => 'u.id_parent IS NOT NULL %s',
+		];
+
+		$columns['has_password'] = [
+			'label' => 'A un mot de passe',
+			'type' => 'boolean',
+			'null' => false,
+			'select' => 'CASE WHEN u.has_password = 1 THEN \'Oui\' ELSE \'Non\' END',
+			'where' => 'u.has_password %s',
+			'hr_before' => true,
 		];
 
 		$columns['service'] = [
@@ -190,15 +215,7 @@ class AdvancedSearch extends A_S
 			'values' => $db->getAssoc('SELECT id, label FROM services ORDER BY label COLLATE U_NOCASE;'),
 			'select' => '\'Inscrit\'',
 			'where'  => 'id IN (SELECT id_user FROM services_users WHERE id_service %s)',
-		];
-
-		$columns['fee'] = [
-			'label'  => 'Est inscrit au tarif',
-			'type'   => 'enum',
-			'null'   => false,
-			'values' => $db->getAssoc('SELECT f.id, s.label || \' — \' || f.label FROM services_fees f INNER JOIN services s ON s.id = f.id_service ORDER BY s.label COLLATE U_NOCASE, f.label COLLATE U_NOCASE;'),
-			'select' => '\'Inscrit\'',
-			'where'  => 'id IN (SELECT id_user FROM services_users WHERE id_fee %s)',
+			'hr_before' => true,
 		];
 
 		$columns['service_not'] = [
@@ -228,16 +245,13 @@ class AdvancedSearch extends A_S
 			'where'  => 'id IN (SELECT id_user FROM (SELECT id_user, MAX(expiry_date) AS edate FROM services_users WHERE id_service %s GROUP BY id_user) WHERE edate < date())',
 		];
 
-		$columns['date_login'] = [
-			'label' => 'Date de dernière connexion',
-			'type'  => 'date',
-			'null'  => true,
-		];
-
-		$columns['date_updated'] = [
-			'label' => 'Date de modification de la fiche',
-			'type'  => 'date',
-			'null'  => true,
+		$columns['fee'] = [
+			'label'  => 'Est inscrit au tarif',
+			'type'   => 'enum',
+			'null'   => false,
+			'values' => $db->getAssoc('SELECT f.id, s.label || \' — \' || f.label FROM services_fees f INNER JOIN services s ON s.id = f.id_service ORDER BY s.label COLLATE U_NOCASE, f.label COLLATE U_NOCASE;'),
+			'select' => '\'Inscrit\'',
+			'where'  => 'id IN (SELECT id_user FROM services_users WHERE id_fee %s)',
 		];
 
 		return $columns;
@@ -260,6 +274,8 @@ class AdvancedSearch extends A_S
 			'users_search',
 			'user_files',
 			'users_view',
+			'users_files',
+			'files',
 		]);
 	}
 
@@ -353,7 +369,7 @@ class AdvancedSearch extends A_S
 		];
 	}
 
-	public function make(string $query): DynamicList
+	public function make(\stdClass $query): DynamicList
 	{
 		$tables = 'users_view AS u INNER JOIN users_search AS us USING (id)';
 		$list = $this->makeList($query, $tables, 'identity', false, ['id', 'identity', 'number']);
@@ -364,7 +380,7 @@ class AdvancedSearch extends A_S
 
 	public function defaults(): \stdClass
 	{
-		return (object) ['groups' => [[
+		return (object) ['groups' => [(object) [
 			'operator' => 'AND',
 			'join_operator' => null,
 			'conditions' => [
@@ -375,5 +391,41 @@ class AdvancedSearch extends A_S
 				],
 			],
 		]]];
+	}
+
+	public function requireAccess(): void
+	{
+		$this->session->requireAccess(Session::SECTION_USERS, Session::ACCESS_READ);
+	}
+
+	public function isAdmin(): bool
+	{
+		return $this->session->canAccess(Session::SECTION_USERS, Session::ACCESS_ADMIN);
+	}
+
+	public function formatExportRow(array &$row, array $header): void
+	{
+		$id_column_idx = array_search('_user_id', $header, true);
+		$id = null;
+
+		if (false === $id_column_idx) {
+			$id_column_idx = array_search('id', $header, true);
+		}
+
+		if (false !== $id_column_idx) {
+			$id = $row[$id_column_idx];
+		}
+
+		foreach ($row as $idx => &$value) {
+			$name = $header[$idx];
+
+			if ($id
+				&& ($field = DynamicFields::getInstance()->get($name)))
+			{
+				$value = $field->getExportValue($value);
+			}
+		}
+
+		unset($value);
 	}
 }

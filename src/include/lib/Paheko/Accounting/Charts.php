@@ -25,6 +25,7 @@ class Charts
 		'fr_cse_2015' => 'Plan comptable des CSE (Comité Social et Économique) (Règlement ANC n°2015-01)',
 		'fr_pcg_2025' => 'Plan comptable général, pour entreprises (révision 2025)',
 		'fr_pcs_2018' => 'Plan comptable des syndicats (2018, révisé 2024)',
+		'fr_elections' => 'Plan comptable de campagne électorale (révision mars 2026)',
 		'be_pcmn_2019' => 'Plan comptable minimum normalisé des associations et fondations 2019',
 		'ch_asso' => 'Plan comptable associatif',
 		'fr_pca_1999' => 'Plan comptable associatif 1999',
@@ -32,13 +33,22 @@ class Charts
 		'fr_pcg_2014' => 'Plan comptable général, pour entreprises (2014, révision 2024)',
 	];
 
+	/**
+	 * List of accounting charts we are officially maintaining
+	 */
+	const OFFICIAL_CHARTS = [
+		'fr_pca_2025',
+		'fr_pcg_2025',
+	];
+
 	const COUNTRIES_CHARTS = [
 		'FR' => [
 			'fr_pca_2025' => 'Association ou fondation',
+			'fr_pcg_2025' => 'Entreprise',
 			'fr_cse_2015' => 'CSE (Comité Social et Économique)',
 			'fr_pcs_2018' => 'Syndicat',
 			'fr_pcc_2020' => 'Copropriété',
-			'fr_pcg_2025' => 'Entreprise',
+			'fr_elections' => 'Campagne électorale',
 		],
 		'CH' => [
 			'ch_asso' => 'Association',
@@ -263,7 +273,7 @@ class Charts
 		$db->begin();
 
 		$chart = new Chart;
-		$chart->importForm(compact('label', 'country'));
+		$chart->import(compact('label', 'country'));
 		$chart->save();
 
 		$db->exec(sprintf('INSERT INTO %s (id_chart, code, label, description, position, type, user, bookmark)
@@ -273,7 +283,10 @@ class Charts
 
 	static public function import(string $file_key, ?string $label, ?string $country): void
 	{
-		if (empty($_FILES[$file_key]) || empty($_FILES[$file_key]['size']) || empty($_FILES[$file_key]['tmp_name'])) {
+		if (empty($_FILES[$file_key])
+			|| empty($_FILES[$file_key]['size'])
+			|| empty($_FILES[$file_key]['tmp_name'])
+			|| !is_uploaded_file($_FILES[$file_key]['tmp_name'])) {
 			throw new UserException('Fichier invalide');
 		}
 
@@ -281,7 +294,7 @@ class Charts
 		$db->begin();
 
 		$chart = new Chart;
-		$chart->importForm(compact('label', 'country'));
+		$chart->import(compact('label', 'country'));
 		$chart->save();
 		$chart->importCSV($_FILES[$file_key]['tmp_name']); // This will save everything
 

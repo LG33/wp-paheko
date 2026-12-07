@@ -41,16 +41,20 @@ class Categories
 	 */
 	static public function listAssocSafe(Session $session, bool $allow_config = true): array
 	{
-		$perms = $session->user()->getPermissions();
 		$conditions = '';
 
-		foreach ($perms as $section => $level) {
-			// Don't match login permission if logged-in user doesn't exist
-			if ($section === 'connect' && \Paheko\LOCAL_LOGIN && !$session->user()->exists()) {
-				continue;
-			}
+		// Admins can put people everywhere, because they can also change categories
+		if (!$session->canAccess(Session::SECTION_CONFIG, Session::ACCESS_ADMIN)) {
+			$perms = $session->user()->getPermissions();
 
-			$conditions .= sprintf(' AND perm_%s <= %d', $section, $level);
+			foreach ($perms as $section => $level) {
+				// Don't match login permission if logged-in user doesn't exist
+				if ($section === 'connect' && \Paheko\LOCAL_LOGIN && !$session->user()->exists()) {
+					continue;
+				}
+
+				$conditions .= sprintf(' AND perm_%s <= %d', $section, $level);
+			}
 		}
 
 		if (!$allow_config) {
@@ -99,5 +103,55 @@ class Categories
 			FROM %s c WHERE 1 %s ORDER BY c.name COLLATE U_NOCASE;',
 			Category::TABLE, self::getHiddenClause($hidden)
 		));
+	}
+
+	static public function getPermissionsOptions(): array
+	{
+		$key = fn($s, $a) => sprintf('%s_%s',
+			constant(Session::class . '::SECTION_' . strtoupper($s)),
+			constant(Session::class . '::ACCESS_' . strtoupper($a))
+		);
+
+		return [
+			$key('connect', 'read') => 'Tous les membres pouvant se connecter',
+			$key('config', 'admin') => 'Seulement les membres ayant accès à la configuration',
+			'Les membres ayant accès à la gestion des membres…' => [
+				$key('users', 'read') => '… en lecture',
+				$key('users', 'write') => '… en lecture et écriture',
+				$key('users', 'admin') => '… en administration',
+			],
+			'Les membres ayant accès à la comptabilité…' => [
+				$key('accounting', 'read') => '… en lecture',
+				$key('accounting', 'write') => '… en lecture et écriture',
+				$key('accounting', 'admin') => '… en administration',
+			],
+			'Les membres ayant accès aux documents…' => [
+				$key('documents', 'read') => '… en lecture',
+				$key('documents', 'write') => '… en lecture et écriture',
+				$key('documents', 'admin') => '… en administration',
+			],
+			'Les membres ayant accès à la gestion du site web…' => [
+				$key('web', 'read') => '… en lecture',
+				$key('web', 'write') => '… en lecture et écriture',
+				$key('web', 'admin') => '… en administration',
+			],
+		];
+	}
+
+	static public function isPermissionValid(string $section, int $level): bool
+	{
+		if (!in_array($section, Session::SECTIONS, true)) {
+			return false;
+		}
+
+		if (!in_array($level, Session::ACCESS_LEVELS, true)) {
+			return false;
+		}
+
+		if (!array_key_exists($level, Category::PERMISSIONS[$section]['options'])) {
+			return false;
+		}
+
+		return true;
 	}
 }

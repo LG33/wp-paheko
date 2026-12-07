@@ -10,10 +10,13 @@ use Paheko\Files\Files;
 use Paheko\Files\Shares;
 use Paheko\Files\Trash;
 
+use Paheko\Web\Web;
+
 use Paheko\Install;
 use Paheko\Upgrade;
 use Paheko\Utils;
 use Paheko\UserException;
+use Paheko\UserTemplate\UserTemplate;
 
 use Paheko\Email\Emails;
 
@@ -46,6 +49,8 @@ class CLI
 		'server',
 		'ext',
 		'security',
+		'site',
+		'tools',
 	];
 
 	protected array $defaults = [];
@@ -528,6 +533,22 @@ class CLI
 		$verbose = array_key_exists('verbose', $o);
 		$report = Security::getReport($o['version'] ?? null);
 
+		echo 'Execution jail: ';
+
+		if (!$report->jail_recommended) {
+			echo $this->color('green', 'not required');
+		}
+		elseif ($report->execution_jail) {
+			echo $this->color('green', 'yes');
+			printf(' (%s)', EXECUTION_JAIL);
+		}
+		else {
+			echo $this->color('red', 'DISABLED');
+			echo ' (execution of external programs is not protected)';
+		}
+
+		echo "\n";
+
 		echo 'Restricted open_basedir: ';
 
 		if ($report->open_basedir) {
@@ -536,7 +557,7 @@ class CLI
 		}
 		else {
 			echo $this->color('red', 'DISABLED');
-			echo ' (enabling this helps againts potential issues)';
+			echo ' (enabling this helps against path traversal)';
 		}
 
 		echo "\n";
@@ -807,7 +828,7 @@ class CLI
 		}
 		else {
 			echo "[SQL] " . $sql . PHP_EOL;
-			$st = $db->protectSelect(null, $sql);
+			$st = $db->getRestrictedConnection()->prepare($sql);
 		}
 
 		$r = $st->execute();
@@ -834,6 +855,86 @@ class CLI
 		}
 
 		$this->success();
+	}
+
+	/**
+	 * Usage: paheko site SUBCOMMAND
+	 *
+	 * paheko site rebuild-search-index
+	 *   Rebuild search index
+	 */
+	public function site(array $args): void
+	{
+		@list($name) = $this->parseOptions($args, [], 1);
+
+		if ($name === 'rebuild-search-index') {
+			Web::rebuildSearchIndex();
+		}
+		else {
+			$this->help(['site']);
+		}
+	}
+
+	/**
+	 * Usage: paheko tools SUBCOMMAND
+	 *
+	 * paheko tools lint FILE
+	 *   Linter for Brindille syntax. The FILE argument must point to a real file.
+	 *
+	 * paheko tools ipencrypt ENCRYPTED_IP
+	 *   Decrypts an encrypted IP address using the secret key.
+	 *
+	 * paheko tools ipcrypt IP
+	 *   Encrypt an IP address using the secret key.
+	 */
+	public function tools(array $args): void
+	{
+		@list($name) = $this->parseOptions($args, [], 1);
+
+		if ($name === 'lint') {
+			@list($file) = $this->parseOptions($args, [], 1);
+
+			if (!$file) {
+				$this->fail('Missing file argument');
+				return;
+			}
+
+			$ut = new UserTemplate;
+			$ut->registerAll();
+
+			try {
+				$ut->compile(file_get_contents($file));
+				echo "No syntax error detected\n";
+			}
+			catch (\KD2\Brindille_Exception $e) {
+				fwrite(STDERR, $e->getMessage() . "\n");
+				exit(255);
+			}
+		}
+		elseif ($name === 'ipcrypt' || $name === 'ipdecrypt') {
+			@list($arg) = $this->parseOptions($args, [], 1);
+
+			if (!$arg) {
+				$this->fail('Missing IP argument');
+				return;
+			}
+
+			if ($name === 'ipcrypt') {
+				$ip = Utils::getEncryptedIP($arg, false);
+			}
+			else {
+				$ip = Utils::decryptIP($arg);
+			}
+
+			if (!$ip) {
+				$this->fail('Command failed');
+			}
+
+			echo $ip . "\n";
+		}
+		else {
+			$this->help([__FUNCTION__]);
+		}
 	}
 
 	/**
@@ -910,7 +1011,7 @@ class CLI
 			}
 		};
 
-		Utils::exec($cmd, 0, null, $print, $print);
+		Exec::exec($cmd, 0, null, $print, $print);
 	}
 
 	/**

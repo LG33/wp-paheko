@@ -34,6 +34,7 @@ use KD2\Security_OTP;
 use KD2\SMTP;
 use KD2\DB\EntityManager as EM;
 use KD2\DB\Date;
+use KD2\HTTP\URL;
 use KD2\ZipWriter;
 use KD2\Graphics\QRCode;
 
@@ -200,7 +201,7 @@ class User extends Entity
 				$this->assert(preg_match('/^\d{4}-\d{2}$/', $value), sprintf('"%s" : le format attendu est de la forme AAAA-MM', $field->label));
 			}
 			elseif ($field->type === 'url') {
-				$this->assert(Utils::validateURL($value), sprintf('"%s" : adresse invalide', $field->label));
+				$this->assert(URL::isValidURL($value), sprintf('"%s" : adresse invalide', $field->label));
 			}
 		}
 
@@ -230,14 +231,14 @@ class User extends Entity
 		}
 
 		if ($this->id_parent !== null) {
-			$this->assert(!$this->is_parent, 'Un membre ne peut être responsable et rattaché en même temps.');
+			$this->assert(!$this->is_parent, 'Un membre ne peut être référent et rattaché en même temps.');
 			$this->assert($this->id_parent > 0, 'Invalid parent ID');
 			$this->assert(!$this->exists() || $this->id_parent != $this->id(), 'Invalid parent ID');
-			$this->assert(!$db->test(self::TABLE, 'id = ? AND id_parent IS NOT NULL', $this->id_parent), 'Le membre sélectionné comme responsable est déjà rattaché à un autre membre.');
+			$this->assert(!$db->test(self::TABLE, 'id = ? AND id_parent IS NOT NULL', $this->id_parent), 'Le membre sélectionné comme référent est déjà rattaché à un autre membre.');
 		}
 	}
 
-	public function delete(): bool
+	protected function beforeDelete(): void
 	{
 		$session = Session::getInstance();
 
@@ -248,10 +249,11 @@ class User extends Entity
 				throw new UserException('Il n\'est pas possible de supprimer son propre compte. Merci de demander à un autre administrateur de le faire.');
 			}
 		}
+	}
 
+	protected function afterDelete(): void
+	{
 		Files::delete($this->attachmentsDirectory());
-
-		return parent::delete();
 	}
 
 	public function asArray(bool $for_database = false): array
@@ -301,20 +303,15 @@ class User extends Entity
 		return $out;
 	}
 
-	public function save(bool $selfcheck = true): bool
+	protected function beforeSelfCheck(): void
 	{
-		if (!count($this->_modified) && $this->exists()) {
-			return true;
-		}
-
-		$columns = array_intersect(DynamicFields::getInstance()->getSearchColumns(), array_keys($this->_modified));
-		$login_field = DynamicFields::getLoginField();
-		$login_modified = $this->_modified[$login_field] ?? null;
-		$password_modified = $this->_modified['password'] ?? null;
-
+		$this->set('has_password', !empty($this->password));
 		$this->set('date_updated', new \DateTime);
+	}
 
-		parent::save($selfcheck);
+	protected function afterSave(array $modified): void
+	{
+		$columns = array_intersect(DynamicFields::getInstance()->getSearchColumns(), $modified);
 
 		// We are not using a trigger as it would make modifying the users table from outside impossible
 		// (because the transliterate_to_ascii function does not exist)
@@ -322,27 +319,36 @@ class User extends Entity
 			DynamicFields::getInstance()->rebuildUserSearchCache($this->id());
 		}
 
-		if ($login_modified && $this->password) {
-			EmailTemplates::loginChanged($this);
-			Log::add(Log::LOGIN_CHANGE, null, $this->id());
-		}
+		if (!$this->exists()) {
+			$login_field = DynamicFields::getLoginField();
+			$old_login = $this->getModifiedProperty($login_field);
+			$old_password = $this->getModifiedProperty('password');
 
-		if ($password_modified && $this->password && $this->id == Session::getUserId()) {
-			EmailTemplates::passwordChanged($this);
-		}
+			// Send email if user had a login previously and it changed,
+			// and user already has set a password
+			if ($old_login && $this->password) {
+				EmailTemplates::loginChanged($this);
+				Log::add(Log::LOGIN_CHANGE, null, $this->id());
+			}
 
-		if ($password_modified) {
-			Log::add(Log::LOGIN_PASSWORD_CHANGE, null, $this->id());
-			Plugins::fire('user.change.password.after', false, ['user' => $this]);
-		}
+			// Send email if user had a password, and it has changed
+			if ($old_password && $this->password) {
+				EmailTemplates::passwordChanged($this);
+			}
 
-		if ($login_modified) {
-			Plugins::fire('user.change.login.after', false, ['user' => $this, 'old_login' => $login_modified]);
+			// Log event if password has been modified, even if there was no password before
+			if ($this->isModified('password')) {
+				Log::add(Log::LOGIN_PASSWORD_CHANGE, null, $this->id());
+				Plugins::fire('user.change.password.after', false, ['user' => $this]);
+			}
+
+			// Fire event for login change, even if there was no login before
+			if ($this->isModified($login_field)) {
+				Plugins::fire('user.change.login.after', false, ['user' => $this, 'old_login' => $old_login]);
+			}
 		}
 
 		$this->reloadSessionIfNeeded();
-
-		return true;
 	}
 
 	protected function reloadSessionIfNeeded(): void
@@ -424,12 +430,33 @@ class User extends Entity
 		return (string)$this->$field ?: null;
 	}
 
-	public function importForm(?array $source = null)
+	public function importUserForm(?array $source = null): void
 	{
 		$source ??= $_POST;
 
-		// Don't allow changing security credentials from form
-		unset($source['id_category'], $source['password'], $source['otp_secret'], $source['otp_recovery_codes'], $source['pgp_key']);
+		// Make sure the user cannot modify fields that they don't have access to
+		foreach (DynamicFields::getInstance()->all() as $name => $field) {
+			if ($field->user_access_level < Session::ACCESS_WRITE) {
+				unset($source[$name]);
+			}
+		}
+
+		// id_parent cannot be changed by the user
+		unset($source['id_parent']);
+
+		$this->importForm($source);
+	}
+
+	public function importForm(?array $source = null): void
+	{
+		$source ??= $_POST;
+
+		$protected_fields = array_merge(DynamicField::SECRET_FIELDS, DynamicField::PRIVATE_FIELDS);
+
+		// Don't allow changing secret+private fields from form
+		foreach ($protected_fields as $name) {
+			unset($source[$name]);
+		}
 
 		if (isset($source['id_parent']) && is_array($source['id_parent'])) {
 			$source['id_parent'] = Form::getSelectorValue($source['id_parent']);
@@ -459,15 +486,6 @@ class User extends Entity
 			}
 
 			$source[$f->name] = $v ?: null;
-		}
-
-		// Handle unchecked checkbox in HTML form: no value returned
-		foreach (DynamicFields::getInstance()->fieldsByType('checkbox') as $f) {
-			if (!(isset($source[$f->name . '_present']) || isset($source[$f->name]))) {
-				continue;
-			}
-
-			$source[$f->name] = !empty($source[$f->name]);
 		}
 
 		// Handle boolean fields
@@ -500,7 +518,16 @@ class User extends Entity
 			$source[$f->name] .= ' ' . ($source[$f->name . '_time'] ?? '');
 		}
 
-		return parent::importForm($source);
+		// Normalize phone number
+		foreach (DynamicFields::getInstance()->fieldsByType('tel') as $f) {
+			if (!isset($source[$f->name])) {
+				continue;
+			}
+
+			$source[$f->name] = Utils::normalizePhoneNumber($source[$f->name]);
+		}
+
+		parent::importForm($source);
 	}
 
 	public function verifyPassword(?string $password)
@@ -617,10 +644,10 @@ class User extends Entity
 		$source ??= $_POST;
 
 		if ($require_password_confirmation) {
-			$this->verifyPassword($source['password_check']);
+			$this->verifyPassword($source['password_check'] ?? '');
 		}
 
-		$source['password'] = trim($source['password']);
+		$source['password'] = trim($source['password'] ?? '');
 		$session = Session::getInstance();
 
 		// Maximum bcrypt password length
@@ -671,6 +698,20 @@ class User extends Entity
 		return null;
 	}
 
+	public function canEditOneField(): bool
+	{
+		foreach (DynamicFields::getInstance()->all() as $field) {
+			if ($field->isPassword()) {
+				continue;
+			}
+
+			if ($field->user_access_level >= Session::ACCESS_WRITE) {
+				return true;
+			}
+		}
+
+		return false;
+	}
 
 	public function canEmail(): bool
 	{
@@ -1075,5 +1116,61 @@ class User extends Entity
 		}
 
 		$this->_permissions = $all_permissions;
+	}
+
+	public function createAppPassword(string $name, ?int $id_plugin = null): string
+	{
+		$name = trim($name);
+
+		if (!strlen($name)) {
+			throw new UserException('Le nom de l\'application ne peut rester vide');
+		}
+
+		$password = Security::getRandomPassword(14);
+
+		$db = DB::getInstance();
+		$db->insert('users_app_passwords', [
+			'name'      => $name,
+			'password'  => password_hash($password, PASSWORD_DEFAULT),
+			'id_user'   => $this->id(),
+			'id_plugin' => $id_plugin,
+		]);
+
+		return $db->lastInsertId() . '.' . $password;
+	}
+
+	public function deleteAppPassword(int $id): void
+	{
+		DB::getInstance()->delete('users_app_passwords', 'id = ? AND id_user = ?', $id, $this->id());
+	}
+
+	public function listAppPasswords(): array
+	{
+		return DB::getInstance()->get('SELECT * FROM users_app_passwords WHERE id_user = ? ORDER BY name COLLATE U_NOCASE;', $this->id());
+	}
+
+	public function useAppPassword(string $password): ?int
+	{
+		$id = (int) strtok($password, '.');
+		$password = strtok('');
+
+		$db = DB::getInstance();
+		$row = $db->first('SELECT password, last_seen FROM users_app_passwords WHERE id_user = ? AND id = ?;', $this->id(), $id);
+
+		if (!$row || !password_verify($password, $row->password)) {
+			return null;
+		}
+
+		$last_seen = $row->last_seen ? new \DateTime($row->last_seen) : null;
+		$now = new \DateTime;
+
+		// Update last_seen timestamp, but not more than once per 60 seconds,
+		// to avoid locking the database with lots of requests
+		if (!$last_seen
+			|| ($now->getTimestamp() - $last_seen->getTimestamp()) > 60) {
+			$db->preparedQuery('UPDATE users_app_passwords SET last_seen = ? WHERE id = ?;', new \DateTime, $id);
+		}
+
+		return $id;
 	}
 }

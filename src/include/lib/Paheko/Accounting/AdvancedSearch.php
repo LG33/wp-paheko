@@ -7,8 +7,11 @@ use Paheko\Users\DynamicFields;
 use Paheko\AdvancedSearch as A_S;
 use Paheko\DB;
 use Paheko\Utils;
+use Paheko\Users\Session;
 use Paheko\Accounting\Years;
 use Paheko\Entities\Accounting\Transaction;
+
+use KD2\Form;
 
 use function Paheko\qg;
 
@@ -40,11 +43,35 @@ class AdvancedSearch extends A_S
 			'id_line' => [
 				'select'   => 'l.id',
 			],
+			'type' => [
+				'textMatch'=> false,
+				'label'    => 'Type d\'écriture',
+				'type'     => 'enum',
+				'null'     => false,
+				'values'   => Transaction::TYPES_NAMES,
+				'select'   => $types,
+				'where'    => 't.type %s',
+			],
+			'id_year' => [
+				'textMatch'=> false,
+				'label'    => 'Exercice',
+				'type'     => 'enum',
+				'null'     => false,
+				'values'   => $db->getAssoc('SELECT id, label FROM acc_years ORDER BY end_date DESC;'),
+				'select'   => 'y.label',
+				'where'    => 't.id_year %s',
+			],
 			'date' => [
 				'label'    => 'Date',
 				'type'     => 'date',
 				'null'     => false,
 				'select'   => 't.date',
+			],
+			'created' => [
+				'label'    => 'Date de création',
+				'type'     => 'date',
+				'null'     => true,
+				'select'   => 't.created',
 			],
 			'label' => [
 				'label'    => 'Libellé écriture',
@@ -74,12 +101,14 @@ class AdvancedSearch extends A_S
 				'null'     => false,
 				'select'   => 'a.code',
 			],
+
 			'debit' => [
 				'label'    => 'Débit',
 				'type'     => 'money',
 				'null'     => false,
 				'select'   => 'l.debit',
 				'input'    => 'text',
+				'hr_before' => true,
 			],
 			'credit' => [
 				'label'    => 'Crédit',
@@ -88,12 +117,14 @@ class AdvancedSearch extends A_S
 				'select'   => 'l.credit',
 				'input'    => 'text',
 			],
+
 			'line_label' => [
 				'label'    => 'Libellé ligne',
 				'type'     => 'text',
 				'null'     => true,
 				'select'   => 'l.label',
 				'order'    => 'l.label COLLATE U_NOCASE %s',
+				'hr_before' => true,
 			],
 			'line_reference' => [
 				'textMatch'=> true,
@@ -102,23 +133,27 @@ class AdvancedSearch extends A_S
 				'null'     => true,
 				'select'   => 'l.reference',
 			],
-			'type' => [
-				'textMatch'=> false,
-				'label'    => 'Type d\'écriture',
-				'type'     => 'enum',
-				'null'     => false,
-				'values'   => Transaction::TYPES_NAMES,
-				'select'   => $types,
-				'where'    => 't.type %s',
+			'reconciled' => [
+				'type'   => 'boolean',
+				'label'  => 'Est rapprochée',
+				'null'   => false,
+				'select' => 'l.reconciled',
+				'where'  => 'l.reconciled %s',
 			],
-			'id_year' => [
-				'textMatch'=> false,
-				'label'    => 'Exercice',
-				'type'     => 'enum',
+			'letter' => [
+				'type'   => 'text',
+				'label'  => 'Lettrage',
+				'null'   => true,
+				'select' => 'll.letter',
+			],
+
+			'has_project' => [
+				'textMatch'=> true,
+				'label'    => 'Projet analytique',
+				'type'     => 'boolean',
 				'null'     => false,
-				'values'   => $db->getAssoc('SELECT id, label FROM acc_years ORDER BY end_date DESC;'),
-				'select'   => 'y.label',
-				'where'    => 't.id_year %s',
+				'select'   => 'p.id IS NOT NULL',
+				'hr_before' => true,
 			],
 			'project_code' => [
 				'textMatch'=> true,
@@ -134,12 +169,14 @@ class AdvancedSearch extends A_S
 				'null'     => true,
 				'select'   => 'p.label',
 			],
+
 			'has_linked_transactions' => [
 				'type'   => 'boolean',
 				'label'  => 'Est liée à des écritures',
 				'null'   => false,
 				'select' => '(SELECT 1 FROM acc_transactions_links tl WHERE tl.id_transaction = t.id OR tl.id_related = t.id) IS NOT NULL',
 				'where'  => '(SELECT 1 FROM acc_transactions_links tl WHERE tl.id_transaction = t.id OR tl.id_related = t.id) IS NOT NULL %s',
+				'hr_before' => true,
 			],
 			'has_linked_users' => [
 				'type'   => 'boolean',
@@ -260,6 +297,7 @@ class AdvancedSearch extends A_S
 			$operator = 'LIKE %?%';
 			$query[] = [
 				'operator' => 'OR',
+				'join_operator' => 'AND',
 				'conditions' => [
 					[
 						'column'   => 'label',
@@ -308,7 +346,7 @@ class AdvancedSearch extends A_S
 		]);
 	}
 
-	public function make(string $query): DynamicList
+	public function make(\stdClass $query): DynamicList
 	{
 		$tables = 'acc_transactions AS t
 			INNER JOIN acc_transactions_lines AS l ON l.id_transaction = t.id
@@ -338,7 +376,7 @@ class AdvancedSearch extends A_S
 				[
 					'column'   => 'id_year',
 					'operator' => '= ?',
-					'values'   => [(int)qg('year') ?: Years::getCurrentOpenYearId()],
+					'values'   => [(int)Form::getQueryString('year') ?: Years::getCurrentOpenYearId()],
 				],
 				[
 					'column'   => 'label',
@@ -348,22 +386,46 @@ class AdvancedSearch extends A_S
 			],
 		];
 
-		if (null !== qg('type')) {
+		if (null !== Form::getQueryString('type')) {
 			$group['conditions'][] = [
 				'column' => 'type',
 				'operator' => '= ?',
-				'values' => [(int)qg('type')],
+				'values' => [(int)Form::getQueryString('type')],
 			];
 		}
 
-		if (null !== qg('account')) {
+		if (null !== Form::getQueryString('account')) {
 			$group['conditions'][] = [
 				'column' => 'account_code',
 				'operator' => '= ?',
-				'values' => [qg('account')],
+				'values' => [(string)Form::getQueryString('account')],
 			];
 		}
 
 		return (object) ['groups' => [$group]];
+	}
+
+	public function requireAccess(): void
+	{
+		$this->session->requireAccess(Session::SECTION_ACCOUNTING, Session::ACCESS_READ);
+	}
+
+	public function isAdmin(): bool
+	{
+		return $this->session->canAccess(Session::SECTION_ACCOUNTING, Session::ACCESS_ADMIN);
+	}
+
+	public function formatExportRow(array &$row, array $header): void
+	{
+		$credit_column = array_search('credit', $header, true);
+		$debit_column = array_search('debit', $header, true);
+
+		if (false !== $credit_column) {
+			$row[$credit_column] = Utils::money_format($row[$credit_column]);
+		}
+
+		if (false !== $debit_column) {
+			$row[$debit_column] = Utils::money_format($row[$debit_column]);
+		}
 	}
 }

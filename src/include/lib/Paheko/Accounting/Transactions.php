@@ -15,11 +15,9 @@ use Paheko\UserException;
 
 class Transactions
 {
-	static public function create(array $data): Transaction
+	static public function create(): Transaction
 	{
-		$transaction = new Transaction;
-		$transaction->importForm($data);
-		return $transaction;
+		return new Transaction;
 	}
 
 	static public function get(int $id)
@@ -71,7 +69,7 @@ class Transactions
 				$lines_ids[] = $row->id_line;
 
 				$line = new Line;
-				$line->importForm([
+				$line->import([
 					'reference'  => $row->line_reference,
 					'label'      => $row->line_label ?? $row->label,
 					'id_account' => $account->id(),

@@ -62,6 +62,9 @@ class Email extends Entity
 
 	static public function getOptoutURL(?string $hash = null, ?int $context = null): string
 	{
+		// Sign address
+		$hash .= substr(hash_hmac('md5', $hash, LOCAL_SECRET_KEY), -10);
+
 		$hash = hex2bin($hash);
 		$hash = base64_encode($hash);
 		// Make base64 hash valid for URLs
@@ -420,7 +423,12 @@ class Email extends Entity
 
 		foreach ($keys as $key) {
 			$name = 'accepts_' . $key;
-			$value = boolval($source[$name] ?? false);
+
+			if (!array_key_exists($name, $source)) {
+				continue;
+			}
+
+			$value = boolval($source[$name]);
 
 			// Require double opt-in if re-subscribing to an unsubscribed item
 			if ($value !== $this->$name

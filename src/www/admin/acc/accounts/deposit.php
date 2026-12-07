@@ -6,6 +6,8 @@ use Paheko\Accounting\Transactions;
 use Paheko\Accounting\Years;
 use Paheko\Entities\Accounting\Transaction;
 
+use KD2\Form;
+
 require_once __DIR__ . '/../_inc.php';
 
 $session->requireAccess($session::SECTION_ACCOUNTING, $session::ACCESS_WRITE);
@@ -18,23 +20,25 @@ if (!$current_year->isOpen()) {
 	Utils::redirect(ADMIN_URL . 'acc/years/select.php?msg=CLOSED&from=' . rawurlencode(Utils::getSelfURI()));
 }
 
-$account = Accounts::get((int)qg('id'));
+$account = Accounts::get(Form::getQueryInt('id') ?? 0);
 
 if (!$account) {
 	throw new UserException("Le compte demandé n'existe pas.");
 }
 
-if (isset($_POST['deposit']) && is_string($_POST['deposit'])) {
-	$checked = json_decode($_POST['deposit'], true);
+if ($checked = Form::getPostString('deposit')) {
+	$checked = json_decode($checked, true);
 }
-elseif (isset($_POST['deposit']) && is_array($_POST['deposit'])) {
+elseif ($checked = Form::getPostArray('deposit')) {
 	$checked = array_keys($_POST['deposit']);
 }
 
 $checked ??= [];
-$only_this_year = boolval($_GET['only'] ?? true);
+$all_years = Form::getQueryBool('all_years', false);
+$show_ignored = Form::getQueryBool('ignored', false);
 
-$journal = $account->getDepositJournal(CURRENT_YEAR_ID, $only_this_year, $checked);
+$selected_year_id = $all_years ? null : CURRENT_YEAR_ID;
+$journal = $account->getDepositJournal($selected_year_id, $show_ignored, $checked);
 $transaction = new Transaction;
 $transaction->id_year = CURRENT_YEAR_ID;
 $transaction->id_creator = $session->getUser()->id;
@@ -61,12 +65,8 @@ if (!empty($_POST['mark']) || !empty($_POST['create'])) {
 	}
 
 	$form->runIf('confirm_mark', function () use ($account, $checked) {
-		if (empty($_POST['confirm_word']) || trim($_POST['confirm_word']) !== 'CONFIRMER') {
-			throw new UserException('Vous n\'avez pas confirmé l\'action');
-		}
-
-		$account->markLinesAsDeposited($checked);
-	}, $csrf_key, '!acc/accounts/deposit.php?marked&id=' . $account->id());
+		$account->markLinesAsIgnored($checked);
+	}, $csrf_key, '!acc/accounts/deposit.php?msg=IGNORED&id=' . $account->id());
 
 	$form->runIf('save', function () use ($account, $checked, $transaction, $journal) {
 		$transaction->importFromDepositForm();
@@ -91,17 +91,18 @@ if (!empty($_POST['mark']) || !empty($_POST['create'])) {
 else {
 	// Uncheck everything if there was an error
 	if ($form->hasErrors()) {
-		$journal = $account->getDepositJournal(CURRENT_YEAR_ID, $only_this_year);
+		$journal = $account->getDepositJournal($selected_year_id, $show_ignored);
 	}
 
-	$missing_balance = $account->getDepositMissingBalance(CURRENT_YEAR_ID, $only_this_year);
+	$missing_balance = $account->getDepositMissingBalance(CURRENT_YEAR_ID);
 	$has_transactions_from_other_years = $account->hasMissingDepositsFromOtherYears(CURRENT_YEAR_ID);
 
 	$journal->loadFromQueryString();
 
 	$tpl->assign(compact(
 		'has_transactions_from_other_years',
-		'only_this_year',
+		'all_years',
+		'show_ignored',
 		'journal',
 		'missing_balance',
 	));

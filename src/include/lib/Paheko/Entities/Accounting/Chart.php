@@ -25,6 +25,8 @@ class Chart extends Entity
 	protected ?string $code;
 	protected bool $archived = false;
 
+	const FORM_PROPERTIES = ['label', 'country', 'archived'];
+
 	const COUNTRY_LIST = [
 		'FR' => 'France',
 		'BE' => 'Belgique',
@@ -34,12 +36,12 @@ class Chart extends Entity
 	const REQUIRED_COLUMNS = ['code', 'label', 'description', 'position', 'bookmark'];
 
 	const COLUMNS = [
-		'code' => 'Numéro',
-		'label' => 'Libellé',
+		'code'        => 'Numéro',
+		'label'       => 'Libellé',
 		'description' => 'Description',
-		'position' => 'Position',
-		'added' => 'Ajouté',
-		'bookmark' => 'Favori',
+		'position'    => 'Position',
+		'added'       => 'Ajouté',
+		'bookmark'    => 'Favori',
 	];
 
 	public function selfCheck(): void
@@ -55,20 +57,16 @@ class Chart extends Entity
 		return new Accounts($this->id());
 	}
 
-	public function importForm(?array $source = null)
+	public function importForm(?array $source = null): void
 	{
-		if (null === $source) {
-			$source = $_POST;
-		}
+		$source ??= $_POST;
 
 		// Don't allow to change country
 		if (isset($this->code)) {
 			unset($source['country']);
 		}
 
-		unset($source['code']);
-
-		return Entity::importForm($source);
+		parent::importForm($source);
 	}
 
 	public function canDelete()
@@ -111,8 +109,14 @@ class Chart extends Entity
 
 					$row['position'] = $positions[$row['position']];
 
-					$account->importForm($row);
-					$account->save();
+					$account->import($row);
+
+					// Don't save all columns, as some may have been added later (eg. archived)
+					// Only save columns that we are importing
+					$columns = array_keys(self::COLUMNS);
+					$columns[] = 'id_chart';
+					$columns[] = 'type';
+					$account->saveOnly($columns);
 				}
 				catch (ValidationException $e) {
 					throw new UserException(sprintf('Ligne %d : %s', $line, $e->getMessage()));
@@ -165,19 +169,12 @@ class Chart extends Entity
 		$db->commit();
 	}
 
-	public function save(bool $selfcheck = true): bool
+	protected function afterSave(array $modified): void
 	{
-		$country_modified = $this->isModified('country');
-		$exists = $this->exists();
-
-		$ok = parent::save($selfcheck);
-
 		// Change account types
-		if ($ok && $exists && $country_modified) {
+		if ($this->exists() && in_array('country', $modified)) {
 			$this->resetAccountsRules();
 		}
-
-		return $ok;
 	}
 
 	public function country_code(): ?string

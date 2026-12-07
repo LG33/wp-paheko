@@ -78,8 +78,9 @@
 			<li><a href="#api">api</a></li>
 			<li><a href="#csv">csv</a>
 			<ol>
-				<li><a href="#chargement-d-un-fichier-local">Chargement d'un fichier local</a>
+				<li><a href="#chargement-d-un-fichier-local">Chargement d&#039;un fichier local</a>
 			</ol></li>
+			<li><a href="#http_request">http_request</a></li>
 			<li><a href="#signature"> signature</a>
 		</ol></li>
 		<li><a href="#fonctions-relatives-aux-modules">Fonctions relatives aux Modules</a>
@@ -87,7 +88,7 @@
 			<li><a href="#save">save</a>
 			<ol>
 				<li><a href="#mise-a-jour">Mise à jour</a></li>
-				<li><a href="#recuperer-l-identifiant-du-document-ajoute">Récupérer l'identifiant du document ajouté</a></li>
+				<li><a href="#recuperer-l-identifiant-du-document-ajoute">Récupérer l&#039;identifiant du document ajouté</a></li>
 				<li><a href="#enregistrer-plusieurs-documents-en-une-fois">Enregistrer plusieurs documents en une fois</a></li>
 				<li><a href="#validation-avec-un-schema-json">Validation avec un schéma JSON</a>
 			</ol></li>
@@ -95,6 +96,7 @@
 			<li><a href="#read">read</a></li>
 			<li><a href="#admin_header">admin_header</a></li>
 			<li><a href="#admin_footer">admin_footer</a></li>
+			<li><a href="#calendar">calendar</a></li>
 			<li><a href="#delete_form">delete_form</a></li>
 			<li><a href="#dropdown">dropdown</a></li>
 			<li><a href="#input">input</a>
@@ -107,7 +109,7 @@
 			<li><a href="#linkbutton">linkbutton</a></li>
 			<li><a href="#icon">icon</a>
 			<ol>
-				<li><a href="#formes-d-icones-disponibles">Formes d'icônes disponibles</a>
+				<li><a href="#formes-d-icones-disponibles">Formes d&#039;icônes disponibles</a>
 			</ol></li>
 			<li><a href="#user_field">user_field</a></li>
 			<li><a href="#edit_user_field">edit_user_field</a>
@@ -586,7 +588,7 @@
 <tr>
 <td style="text-align: left;"><code>method</code></td>
 <td style="text-align: left;">obligatoire</td>
-<td style="text-align: left;">Méthode de requête : <code>GET</code> ou <code>POST</code></td>
+<td style="text-align: left;">Méthode de requête : <code>GET</code>, <code>POST</code>, <code>PUT</code>, etc.</td>
 </tr>
 <tr>
 <td style="text-align: left;"><code>path</code></td>
@@ -597,6 +599,16 @@
 <td style="text-align: left;"><code>fail</code></td>
 <td style="text-align: left;">optionnel</td>
 <td style="text-align: left;">Booléen. Si <code>true</code>, alors une erreur sera affichée si la requête échoue. Si <code>false</code>, aucune erreur ne sera affichée. Défaut : <code>true</code>.</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>debug</code></td>
+<td style="text-align: left;">optionnel</td>
+<td style="text-align: left;">Booléen. Affiche le contenu de la requête et de la réponse. Défaut : <code>false</code></td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>display</code></td>
+<td style="text-align: left;">optionnel</td>
+<td style="text-align: left;">Booléen. Afficher ce qui est renvoyé par l'API. Surtout utile pour afficher un fichier tel quel par exemple. Défaut : <code>false</code></td>
 </tr>
 <tr>
 <td style="text-align: left;"><code>assign</code></td>
@@ -610,7 +622,7 @@
 </tr>
 </tbody>
 </table>
-<p>Note : les requêtes de type <code>PUT</code> ou <code>POST</code> qui nécessitent l'envoi d'un fichier (<code>import</code>) ne sont pas fonctionnelles pour le moment.</p>
+<p>Note : les requêtes de type <code>POST</code> qui nécessitent l'envoi d'un fichier (import de membres, d'inscriptions, de compta…) ne sont pas fonctionnelles pour le moment.</p>
 <p>Par défaut, les requêtes sont réalisées sur la base de données locale, dans ce cas les paramètres suivants sont également disponibles :</p>
 <table>
 <thead>
@@ -628,6 +640,7 @@
 </tr>
 </tbody>
 </table>
+<p>Attention à bien vérifier les données passées à cette fonction, notamment les variables <code>$_GET</code> et <code>$_POST</code> doivent être vérifiées et filtrées, au risque de permettre à un attaquant de modifier votre base de données de manière non prévue.</p>
 <pre><code>{{:assign var="users." value=42}}
 {{:api
   method="POST"
@@ -674,6 +687,7 @@ L'écriture n°{{$result.id}} a été créée.</code></pre>
 </tr>
 </tbody>
 </table>
+<p>Attention : depuis la version 1.3.25, pour des raisons de sécurité, cette fonction nécessite d'autoriser l'adresse de chaque instance Paheko distante par l'hébergeur du Paheko (constante <code>BRINDILLE_ALLOWED_EXTERNAL_HOSTS</code> dans la configuration).</p>
 <pre><code>{{:api
   method="POST"
   path="sql"
@@ -814,6 +828,118 @@ L'écriture n°{{$result.id}} a été créée.</code></pre>
   {{:debug csv=$csv}}
 {{/if}}</code></pre>
 <p>Comme le fichier est chargé en mémoire lors de la première exécution de l'action <code>initialize</code>, si le fichier est modifié après cette première exécution, les modifications ne seront pas visibles. Il faut donc exécuter <code>{{:csv action="clear"}}</code> pour pouvoir "recharger" le fichier en mémoire à partir des documents.</p>
+<h2 id="http_request">http_request</h2>
+<p><em>(Depuis la version 1.3.25)</em></p>
+<p>Effectue une requête HTTP vers une adresse externe.</p>
+<p>Particulièrement utile pour utiliser une API externe.</p>
+<table>
+<thead>
+<tr>
+<th style="text-align: left;">Paramètre</th>
+<th style="text-align: left;">Obligatoire ou optionnel ?</th>
+<th style="text-align: left;">Fonction</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align: left;"><code>url</code></td>
+<td style="text-align: left;">obligatoire</td>
+<td style="text-align: left;">Adresse URL à requêter</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>method</code></td>
+<td style="text-align: left;">optionnel</td>
+<td style="text-align: left;">Méthode HTTP : <code>GET</code>, <code>POST</code>, <code>PUT</code> etc.</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>headers</code></td>
+<td style="text-align: left;">optionnel</td>
+<td style="text-align: left;">Tableau d'entêtes de la requête HTTP</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>body</code></td>
+<td style="text-align: left;">optionnel</td>
+<td style="text-align: left;">Corps de la requête HTTP</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>content_type</code></td>
+<td style="text-align: left;">optionnel</td>
+<td style="text-align: left;">Content-Type de la requête HTTP (en <code>POST</code> le défaut sera <code>application/x-www-form-urlencoded</code>)</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>fail</code></td>
+<td style="text-align: left;">optionnel</td>
+<td style="text-align: left;">Booléen. Si <code>true</code>, alors une erreur sera affichée si la requête échoue. Si <code>false</code>, aucune erreur ne sera affichée. Défaut : <code>true</code>.</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>debug</code></td>
+<td style="text-align: left;">optionnel</td>
+<td style="text-align: left;">Booléen. Si <code>true</code>, alors le contenu brut de la requête et de la réponse sont affichés, pour aider au développement. Défaut : <code>false</code></td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>display_body</code></td>
+<td style="text-align: left;">optionnel</td>
+<td style="text-align: left;">Booléen. Si <code>true</code>, alors le corps de la réponse HTTP sera affiché. Défaut : <code>false</code></td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>assign_code</code></td>
+<td style="text-align: left;">optionnel</td>
+<td style="text-align: left;">Capturer le code de réponse dans cette variable.</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>assign_body</code></td>
+<td style="text-align: left;">optionnel</td>
+<td style="text-align: left;">Capturer le corps de la réponse dans cette variable.</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>assign_headers</code></td>
+<td style="text-align: left;">optionnel</td>
+<td style="text-align: left;">Capturer le tableau des entêtes de la réponse HTTP dans cette variable.</td>
+</tr>
+</tbody>
+</table>
+<p>Tous les autres paramètres seront passés :</p>
+<ul>
+<li><code>GET</code>, <code>OPTIONS</code>, ou <code>HEAD</code> : ajoutés à l'URL (<code>url="https://example.org/" param1="ok ok"</code> donnera <code>https://example.org/?param1=ok%20ok</code>)</li>
+<li>autres méthodes (<code>POST</code>, <code>PUT</code>, etc.) : passés dans le corps de la requête, en <code>application/x-www-form-urlencoded</code> par défaut, ou sous forme de texte encodé en JSON si <code>content_type</code> vaut <code>json</code></li>
+</ul>
+<p>Note : il est possible que le nom des paramètres à transmettre à la requête HTTP entre en conflit avec les paramètres de la fonction, dans ce cas passer les paramètres de la requête dans <code>body</code> pour <code>POST</code>.</p>
+<p>Limitations :</p>
+<ul>
+<li>par défaut il faut que chaque nom de domaine soit autorisé par l'hébergeur Paheko (constante <code>BRINDILLE_ALLOWED_EXTERNAL_HOSTS</code> dans la configuration)</li>
+<li>limite de 5 requêtes HTTP par page</li>
+<li>limite de temps (timeout) de 10 secondes par requête</li>
+</ul>
+<p>Note : l'envoi de fichiers en <code>POST</code> (<code>multipart/form-data</code>) n'est pas supporté pour le moment.</p>
+<p>Si l'URL appelée renvoie une réponse au format JSON, elle sera automatiquement transformée en tableau dans <code>assign_body</code> (pas besoin d'appeler <code>json_decode</code>).</p>
+<p>Exemple pour envoyer des SMS via l'<a href="https://www.allmysms.com/api/api-http-envoi-sms-pro/" rel="noreferrer noopener external" target="_blank">API AllMySMS</a> :</p>
+<pre><code>{{:assign var="id_list." value=1}}
+{{:assign var="id_list." value=2}}
+
+{{#users id=$id_list where="telephone IS NOT NULL"}}
+  {{:assign var="numeros." value=$telephone|}}
+{{/users}}
+
+{{:http_request
+  url="https://api.allmysms.com/http/9.0/"
+  method="POST"
+  fail=true
+  assign_body="return"
+
+  login="abcd"
+  apiKey="secret"
+  tpoa="Mon asso"
+  mobile=$numeros|implode:";"
+  message="Coucou les gens !"
+  coding=2
+  returnformat="json"
+}}
+
+{{if $return.status !== 100}}
+  {{:error message="L'envoi de SMS a échoué : %d - %s"|args:$return.status:$return.statusText}}
+{{else}}
+  Envoi OK !
+{{/if}}</code></pre>
 <h2 id="signature"> signature</h2>
 <p>Affiche la signature de l'association (en HTML), ou son logo si aucune signature n'a été choisie.</p>
 <h1 id="fonctions-relatives-aux-modules">Fonctions relatives aux Modules</h1>
@@ -932,7 +1058,7 @@ Le document n°{{$id}} a bien été enregistré.</code></pre>
 <li>Supprimer le document avec la clé <code>ABCD</code> et dont la propriété <code>type</code> du document correspond à la valeur <code>facture</code> : <code>{{:delete key="ABCD" type="facture"}}</code></li>
 <li>Supprimer tous les documents : <code>{{:delete}}</code></li>
 <li>Supprimer tous les documents ayant le type <code>facture</code> : <code>{{:delete type="facture"}}</code></li>
-<li>Supprimer tous les documents de type <code>devis</code> ayant une date dans le passé : <code>{{:delete :type="devis" where="$$.type = :type AND $$.date &lt; datetime()"}}</code></li>
+<li>Supprimer tous les documents de type <code>devis</code> ayant une date dans le passé : <code>{{:delete :type="devis" where="$$.type = :type AND $$.date &lt; datetime('now', 'localtime')"}}</code></li>
 </ul>
 <h2 id="read">read</h2>
 <p>Lire un fichier stocké dans les fichiers du code du module.</p>
@@ -1028,6 +1154,114 @@ Barème kilométrique pour une voiture de 3 CV : {{$baremes.voiture.3cv}}</code>
 <h2 id="admin_footer">admin_footer</h2>
 <p>Affiche le pied de page de l'administration de l'association.</p>
 <pre><code>{{:admin_footer}}</code></pre>
+<h2 id="calendar">calendar</h2>
+<p>Permet d'afficher un calendrier (sur un mois).</p>
+<table>
+<thead>
+<tr>
+<th style="text-align: left;">Paramètre</th>
+<th style="text-align: left;">Type</th>
+<th style="text-align: left;">Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align: left;"><code>date</code></td>
+<td style="text-align: left;"><em>string</em></td>
+<td style="text-align: left;">Afficher le mois du calendrier correspondant à cette date (laisser vide pour le mois en cours)</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>observance</code></td>
+<td style="text-align: left;"><em>bool</em></td>
+<td style="text-align: left;">Mettre à <code>false</code> pour désactiver l'affichage des jours de fête de l'ONU (petit émoji à côté du jour). (Défaut : <code>true</code>)</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>navigation</code></td>
+<td style="text-align: left;"><em>bool</em></td>
+<td style="text-align: left;">Mettre à <code>true</code> pour afficher des boutons de navigation au dessus du calendrier permettant de changer de mois et année. (Défaut : <code>false</code>). Un paramètre <code>&amp;calendar=YYYY-MM</code> sera ajouté à l'URL de la page.</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>css</code></td>
+<td style="text-align: left;"><em>bool</em></td>
+<td style="text-align: left;">Mettre à <code>false</code> pour ne pas charger le style par défaut du calendrier. (défaut : <code>true</code>)</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>days</code></td>
+<td style="text-align: left;"><em>array</em></td>
+<td style="text-align: left;">Liste des informations à faire apparaître pour les jours (voir ci-dessous).</td>
+</tr>
+</tbody>
+</table>
+<p>Par défaut les jours sont vides. Pour afficher un contenu dans la case d'un jour il faut créer une entrée avec sa date dans un tableau :</p>
+<pre><code>{{:assign var="days.2026-09-15" value="Manif pour les retraites"}}</code></pre>
+<p>On peut aussi afficher du HTML en utilisant le paramètre <code>html</code>. Dans ce cas tous les jours sont en HTML :</p>
+<pre><code>{{#capture assign="days.2026-09-03"}}
+  &lt;h4&gt;Kermesse&lt;/h4&gt;
+  &lt;a href="/m/bookings/"&gt;Réserver&lt;/a&gt;
+{{/capture}}
+{{:calendar date="2026-09" days=$days html=true}}</code></pre>
+<p>Et on peut aussi passer un sous-tableau pour chaque jour, qui peut comprendre les paramètres suivants :</p>
+<table>
+<thead>
+<tr>
+<th style="text-align: left;">Paramètre</th>
+<th style="text-align: left;">Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align: left;"><code>class</code></td>
+<td style="text-align: left;">La classe CSS utilisée pour la case d'un jour (des classes sont appliquées automatiquement pour les jours fériés et aujourd'hui).</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>events</code></td>
+<td style="text-align: left;">Un tableau contenant des événements à afficher.</td>
+</tr>
+</tbody>
+</table>
+<p>Et pour chaque événement il est possible d'avoir les paramètres suivants :</p>
+<table>
+<thead>
+<tr>
+<th style="text-align: left;">Paramètre</th>
+<th style="text-align: left;">Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align: left;"><code>start</code></td>
+<td style="text-align: left;">Heure de début (format <code>HH:MM</code>)</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>end</code></td>
+<td style="text-align: left;">Heure de fin (format <code>HH:MM</code>)</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>title</code></td>
+<td style="text-align: left;">Nom de l'événement</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>subtitle</code></td>
+<td style="text-align: left;">Sous-titre de l'événement</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>class</code></td>
+<td style="text-align: left;">Classe CSS</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>hue</code></td>
+<td style="text-align: left;">Couleur en degrés, de 0 à 360</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>url</code></td>
+<td style="text-align: left;">Adresse du lien sur le nom de l'événement</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>target</code></td>
+<td style="text-align: left;">Cible du lien sur le nom de l'événement</td>
+</tr>
+</tbody>
+</table>
 <h2 id="delete_form">delete_form</h2>
 <p>Affiche un formulaire demandant la confirmation de suppression d'un élément.</p>
 <table>

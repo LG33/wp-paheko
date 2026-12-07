@@ -119,7 +119,7 @@
 				<td class="check">
 					{input type="checkbox" name="reconcile[%d]"|args:$line.id_line value="1" default=$line.reconciled onchange="recalculateTable();"}
 				</td>
-				<td class="num"><a href="{$admin_url}acc/transactions/details.php?id={$line.id}">#{$line.id}</a></td>
+				<td class="num"><a href="{$admin_url}acc/transactions/details.php?id={$line.id}">{$line.id}</a></td>
 				<td>{$line.date|date_short}</td>
 				<td class="money">{$line.credit|raw|money}</td>
 				<td class="money">{$line.debit|raw|money}</td> {* Not a bug! Credit/debit is reversed here to reflect the bank statement *}
@@ -150,7 +150,7 @@
 		{/if}
 	</table>
 	<p class="submit noprint">
-		{csrf_field key="acc_reconcile_%s"|args:$account.id}
+		{csrf_field key=$csrf_key}
 		{button type="submit" name="save" label="Enregistrer" class="main" shape="check"}
 		{if $next}
 			{button type="submit" name="save_next" label="Enregistrer et aller au mois suivant" class="main minor" shape="right"}

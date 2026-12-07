@@ -30,7 +30,7 @@ $form->runIf('delete', function () {
 }, $csrf_key, Utils::getSelfURI());
 
 $sharing_options = Share::OPTIONS;
-$list = Shares::getList();
+$list = Shares::getList($session);
 $list->loadFromQueryString();
 
 $tpl->assign(compact('csrf_key', 'list', 'sharing_options'));

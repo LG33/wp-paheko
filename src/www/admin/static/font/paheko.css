@@ -1,12 +1,12 @@
 @charset "UTF-8";
 @font-face {
   font-family: 'paheko';
-  src: url('../font/paheko.eot?28646658');
-  src: url('../font/paheko.eot?28646658#iefix') format('embedded-opentype'),
-       url('../font/paheko.woff2?28646658') format('woff2'),
-       url('../font/paheko.woff?28646658') format('woff'),
-       url('../font/paheko.ttf?28646658') format('truetype'),
-       url('../font/paheko.svg?28646658#paheko') format('svg');
+  src: url('../font/paheko.eot?91958980');
+  src: url('../font/paheko.eot?91958980#iefix') format('embedded-opentype'),
+       url('../font/paheko.woff2?91958980') format('woff2'),
+       url('../font/paheko.woff?91958980') format('woff'),
+       url('../font/paheko.ttf?91958980') format('truetype'),
+       url('../font/paheko.svg?91958980#paheko') format('svg');
   font-weight: normal;
   font-style: normal;
 }
@@ -16,7 +16,7 @@
 @media screen and (-webkit-min-device-pixel-ratio:0) {
   @font-face {
     font-family: 'paheko';
-    src: url('../font/paheko.svg?28646658#paheko') format('svg');
+    src: url('../font/paheko.svg?91958980#paheko') format('svg');
   }
 }
 */
@@ -66,6 +66,7 @@
 .icn-paragraph:before { content: '\a7'; } /* '§' */
 .icn-quote:before { content: '\ab'; } /* '«' */
 .icn-list-ul:before { content: '\2022'; } /* '•' */
+.icn-dots:before { content: '\2026'; } /* '…' */
 .icn-money:before { content: '\20ac'; } /* '€' */
 .icn-left:before { content: '\2190'; } /* '←' */
 .icn-up:before { content: '\2191'; } /* '↑' */
@@ -79,9 +80,12 @@
 .icn-upload:before { content: '\21d1'; } /* '⇑' */
 .icn-download:before { content: '\21d3'; } /* '⇓' */
 .icn-login:before { content: '\21e5'; } /* '⇥' */
+.icn-dots-vertical:before { content: '\22ee'; } /* '⋮' */
 .icn-home:before { content: '\2302'; } /* '⌂' */
 .icn-history:before { content: '\231a'; } /* '⌚' */
 .icn-print:before { content: '\2399'; } /* '⎙' */
+.icn-next:before { content: '\23ed'; } /* '⏭' */
+.icn-prev:before { content: '\23ee'; } /* '⏮' */
 .icn-barcode:before { content: '\2502'; } /* '│' */
 .icn-col:before { content: '\259a'; } /* '▚' */
 .icn-video:before { content: '\25b6'; } /* '▶' */

@@ -132,7 +132,9 @@ class CSV_Custom
 	 */
 	public function upload(?array $file): void
 	{
-		if (empty($file['size']) || empty($file['tmp_name']) || empty($file['name'])) {
+		if (empty($file['size'])
+			|| empty($file['tmp_name'])
+			|| empty($file['name'])) {
 			throw new UserException('Fichier invalide, ou aucun fichier fourni');
 		}
 
@@ -155,7 +157,7 @@ class CSV_Custom
 		$file = Files::get($path);
 
 		if (!$file) {
-			throw new \InvalidArgumentException('Chemin invalide : ce fichier source n\'existe pas');
+			throw new UserException('Chemin invalide : ce fichier source n\'existe pas');
 		}
 
 		$path = $file->getLocalOrCacheFilePath();
@@ -197,6 +199,7 @@ class CSV_Custom
 			}
 			else {
 				$this->sheet = 0;
+				$this->sheets = null;
 			}
 
 			$this->rows = [];
@@ -347,6 +350,10 @@ class CSV_Custom
 
 		$i = 0;
 
+		if (count($this->rows[$this->sheet]) <= $this->skip) {
+			throw new UserException('Le fichier ne comporte aucune ligne de données');
+		}
+
 		foreach ($this->rows[$this->sheet] as $line => $row) {
 			if ($i++ < $this->skip) {
 				continue;
@@ -423,11 +430,18 @@ class CSV_Custom
 
 	public function searchColumn(string $str, array $columns)
 	{
+		static $replace = [
+			// proper quotes are fine, but they are confusing
+			'’' => '\'',
+			// remove non breaking space U+00A0
+			"\xc2\xa0" => ' ',
+		];
+
 		foreach ($columns as $key => $value) {
-			$columns[$key] = mb_strtolower(str_replace('’', '\'', $value));
+			$columns[$key] = mb_strtolower(strtr($value, $replace));
 		}
 
-		$str = mb_strtolower(str_replace('’', '\'', $str));
+		$str = mb_strtolower(strtr($str, $replace));
 
 		return array_search($str, $columns, true);
 	}
@@ -455,14 +469,14 @@ class CSV_Custom
 				$v = $this->translation[$i];
 			}
 			// Match by key: code_postal === code_postal
-			elseif (array_key_exists($v, $this->columns)) {
+			elseif (null !== $v && array_key_exists($v, $this->columns)) {
 				// $v is already good, do nothing
 			}
 			// Match by label: Code postal === Code postal
-			elseif ($found = $this->searchColumn($v, $this->columns)) {
+			elseif ($v !== null && ($found = $this->searchColumn($v, $this->columns))) {
 				$v = $found;
 			}
-			elseif ($found = $this->searchColumn($v, $this->columns_defaults)) {
+			elseif ($v !== null && ($found = $this->searchColumn($v, $this->columns_defaults))) {
 				$v = $found;
 			}
 			else {
@@ -485,6 +499,23 @@ class CSV_Custom
 	{
 		$sel = $this->getSelectedTable([]);
 		$this->setTranslationTable($sel);
+	}
+
+	/**
+	 * Set translation table from form values
+	 */
+	public function setTranslationTableFrom(?array $source): void
+	{
+		$source ??= $_POST;
+		$this->skip((int)($source['skip_first_line'] ?? 0));
+
+		$sel = $this->getSelectedTable($source['translation_table'] ?? []);
+		$this->setTranslationTable($sel);
+	}
+
+	public function resetTranslationTable(): void
+	{
+		$this->translation = null;
 	}
 
 	/**
@@ -528,29 +559,34 @@ class CSV_Custom
 		}
 
 		foreach ($this->getMandatoryColumns() as $column) {
-			// Either one of these columns is mandatory
-			if (is_array($column)) {
-				$found = false;
+			if (is_string($column)) {
+				if (!in_array($column, $table, true)) {
+					throw new UserException(sprintf('La colonne "%s" est obligatoire mais n\'a pas été sélectionnée ou n\'existe pas.', $this->columns[$column]));
+				}
+			}
+			// Either one of these columns is mandatory: [date, date_alt]
+			elseif (is_array($column)) {
+				$is_found = false;
 				$names = [];
 
 				foreach ($column as $c) {
-					foreach ((array) $c as $key) {
-						if (in_array($key, $table, true)) {
-							$found = true;
-							break;
-						}
+					$c = (array)$c; // Sometimes we want to require multiple fields, eg. [amount, [debit, credit]]
 
-						$names[] = $this->columns[$key];
+					$found = array_intersect($table, $c);
+
+					if (count($found) === count($c)) {
+						$is_found = true;
+						break;
 					}
+
+					$c = array_map(fn($n) => $this->columns[$n], $c);
+					$names[] = implode(' et ', $c);
 				}
 
-				if (!$found) {
-					$names = array_map(fn($a) => '"' . $a . '"', $names);
-					throw new UserException(sprintf('Une des colonnes (%s) est obligatoire, mais aucune n\'a été sélectionnée ou n\'existe.', implode(', ', $names)));
+				if (!$is_found) {
+					$names = array_map(fn($a) => '[' . $a . ']', $names);
+					throw new UserException(sprintf('Une des colonnes (%s) est obligatoire, mais aucune n\'a été sélectionnée ou n\'existe.', implode(' ou ', $names)));
 				}
-			}
-			elseif (!in_array($column, $table, true)) {
-				throw new UserException(sprintf('La colonne "%s" est obligatoire mais n\'a pas été sélectionnée ou n\'existe pas.', $this->columns[$column]));
 			}
 		}
 
@@ -583,7 +619,10 @@ class CSV_Custom
 	 */
 	public function ready(): bool
 	{
-		return $this->loaded() && $this->isSheetSelected() && !empty($this->translation);
+		return $this->loaded()
+			&& $this->isSheetSelected()
+			&& !empty($this->translation)
+			&& !empty($this->rows[$this->sheet]);
 	}
 
 	public function isSheetSelected(): bool
@@ -787,6 +826,14 @@ class CSV_Custom
 			throw new \InvalidArgumentException('Unknown sheet #' . $i);
 		}
 
+		if (!array_key_exists($i, $this->rows)) {
+			throw new \InvalidArgumentException('Invalid sheet #' . $i);
+		}
+
+		if (!count($this->rows[$i])) {
+			throw new \InvalidArgumentException('Sheet is empty: #' . $i);
+		}
+
 		$this->sheet = $i;
 	}
 
@@ -799,7 +846,7 @@ class CSV_Custom
 	{
 		$url = Utils::getSelfURI();
 
-		$form->runIf(f('load') && isset($_FILES['file']['tmp_name']), function () {
+		$form->runIf(!empty($_POST['load']) && isset($_FILES['file']['tmp_name']), function () {
 			$this->upload($_FILES['file']);
 		}, $csrf_key, $url);
 
@@ -811,7 +858,7 @@ class CSV_Custom
 
 		$form->runIf('set_columns', function () {
 			$this->skip(intval($_POST['skip_first_line'] ?? 0));
-			$this->setTranslationTable($_POST['translation_table'] ?? []);
+			$this->setTranslationTable(isset($_POST['translation_table']) && is_array($_POST['translation_table']) ? $_POST['translation_table'] : []);
 		}, $csrf_key, $url);
 	}
 }

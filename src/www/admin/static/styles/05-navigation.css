@@ -134,9 +134,18 @@ nav.tabs aside form {
     text-align: center;
 }
 
-.menu-btn:hover>b,
-.menu-btn:active>b,
-.menu-btn.active>b {
+.menu-btn > span > span form {
+    display: flex;
+    flex-direction: column;
+}
+
+.menu-btn > span > span form button {
+    justify-content: start;
+}
+
+.menu-btn:hover > b,
+.menu-btn:active > b,
+.menu-btn.active > b {
     background-color: rgba(var(--gSecondColor), .7);
 }
 
@@ -146,8 +155,8 @@ nav.tabs aside form {
     display: block;
 }
 
-.menu-btn>button,
-.menu-btn>.icn-btn {
+.menu-btn > button,
+.menu-btn > .icn-btn {
     white-space: nowrap;
 }
 
@@ -164,7 +173,7 @@ nav.tabs aside form {
     color: var(--gBorderColor);
 }
 
-main .menu-btn>button {
+main .menu-btn > button {
     text-align: left;
 }
 
@@ -249,6 +258,7 @@ nav.dropdown {
     border-radius: 1em;
     z-index: 100;
     transition: 1s;
+    min-width: 14em;
 }
 
 nav.dropdown ul {
@@ -340,7 +350,7 @@ nav.dropdown.open .selected a {
     color: rgb(var(--gHoverLinkColor));
 }
 
-nav.dropdown.open li a strong {
+nav.dropdown.open li.selected a strong {
     font-weight: bold;
 }
 

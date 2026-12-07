@@ -11,7 +11,10 @@
 {if empty($balance)}
 	<p class="alert block">Aucune écriture n'est liée à cette inscription.</p>
 {else}
-	{include file="acc/reports/_journal.tpl"}
+	<form method="post" action="">
+		{include file="acc/reports/_journal.tpl" actions=$actions}
+		{csrf_field key=$csrf_key}
+	</form>
 
 	<h2 class="ruler">Solde des comptes</h2>
 

@@ -4,8 +4,38 @@ namespace Paheko;
 
 use Paheko\Users\Session;
 
+use stdClass;
+
 abstract class AdvancedSearch
 {
+	// Allow-list of operators
+	// Other operators are not supported
+	const OPERATORS = [
+		'= ?' => 'is equal to',
+		'!= ?' => 'is not equal to',
+		'IN (??)' => 'is equal to one of',
+		'NOT IN (??)' => 'is not equal to one of',
+		'> ?' => 'is greater than',
+		'>= ?' => 'is greater than or equal to',
+		'< ?' => 'is less than',
+		'<= ?' => 'is less than or equal to',
+		'BETWEEN ? AND ?' => 'is between',
+		'NOT BETWEEN ? AND ?' => 'is not between',
+		'IS NULL' => 'is null',
+		'IS NOT NULL' => 'is not null',
+		'LIKE ?%' => 'begins with',
+		'NOT LIKE ?%' => 'doesn\'t begin with',
+		'LIKE %?' => 'ends with',
+		'NOT LIKE %?' => 'doesn\'t end with',
+		'LIKE %?%' => 'contains',
+		'NOT LIKE %?%' => 'doesn\'t contain',
+		'&' => 'matches one of',
+		'NOT &' => 'doesn\'t match one of',
+		'= 1' => 'is true',
+		'= 0' => 'is false',
+		'1' => 'display this column',
+	];
+
 	protected ?Session $session = null;
 
 	/**
@@ -25,7 +55,7 @@ abstract class AdvancedSearch
 	/**
 	 * Redirect to a page for the passed result row
 	 */
-	abstract public function redirectResult(\stdClass $result): void;
+	abstract public function redirectResult(stdClass $result): void;
 
 	/**
 	 * Return list of columns. The format is similar to the one accepted in DynamicList.
@@ -50,27 +80,83 @@ abstract class AdvancedSearch
 	/**
 	 * Builds a DynamicList object from the supplied search groups
 	 */
-	abstract public function make(string $query): DynamicList;
+	abstract public function make(stdClass $query): DynamicList;
 
 	/**
 	 * Returns default empty search groups
 	 */
-	abstract public function defaults(): \stdClass;
+	abstract public function defaults(): stdClass;
 
-	public function makeList(string $query, string $tables, string $default_order, bool $default_desc, array $mandatory_columns = ['id']): DynamicList
+	/**
+	 * Perform access check for this specific search, this should throw an exception if access is not allowed
+	 */
+	abstract public function requireAccess(): void;
+
+	/**
+	 * Return TRUE if user ($this->session) can check rows for actions
+	 */
+	abstract public function isAdmin(): bool;
+
+	/**
+	 * Formats column values for export
+	 */
+	public function formatExportRow(array &$row, array $header): void
 	{
-		$query = json_decode($query, true);
+	}
 
-		if (null === $query) {
-			throw new \InvalidArgumentException('Invalid JSON search object');
+	public function validate(stdClass &$query): void
+	{
+		$assert = function (bool $r): void {
+			if (!$r) {
+				throw new \InvalidArgumentException('Invalid JSON search object');
+			}
+		};
+
+		$assert(isset($query->groups));
+		$assert(is_array($query->groups));
+
+		foreach ($query->groups as &$group) {
+			if (is_array($group)) {
+				$group = (object) $group;
+			}
+
+			$assert(is_object($group));
+			$assert(isset($group->operator));
+
+			$assert(isset($group->conditions));
+			$assert(is_array($group->conditions));
+
+			$assert(isset($group->operator));
+			$assert(is_string($group->operator));
+			$assert($group->operator === 'AND' || $group->operator === 'OR');
+
+			if (isset($group->join_operator) && $group->join_operator === '') {
+				$group->join_operator = null;
+			}
+
+			$assert(!isset($group->join_operator) || $group->join_operator === 'AND' || $group->join_operator === 'OR');
+
+			foreach ($group->conditions as $position => &$condition) {
+				if (is_array($condition)) {
+					$condition = (object) $condition;
+				}
+
+				$assert(is_int($position));
+				$assert(is_object($condition));
+
+				$assert(isset($condition->operator));
+				$assert(is_string($condition->operator));
+				$assert(array_key_exists($condition->operator, self::OPERATORS));
+
+				$assert(isset($condition->column));
+				$assert(is_string($condition->column));
+				$assert(!isset($condition->values) || is_array($condition->values));
+			}
 		}
+	}
 
-		$query = (object) $query;
-
-		if (!isset($query->groups) || !is_array($query->groups)) {
-			throw new \InvalidArgumentException('Invalid JSON search object: missing groups');
-		}
-
+	public function makeList(stdClass $query, string $tables, string $default_order, bool $default_desc, array $mandatory_columns = ['id']): DynamicList
+	{
 		$conditions = $this->build($query->groups);
 		array_unshift($conditions->select, $default_order); // Always include default order
 
@@ -109,31 +195,39 @@ abstract class AdvancedSearch
 
 		foreach ($groups as $group)
 		{
-			if (empty($group['conditions'])
-				|| empty($group['operator'])
-				|| !is_array($group['conditions'])
-				|| !($group['operator'] === 'AND' || $group['operator'] === 'OR'))
+			if (empty($group->conditions)
+				|| empty($group->operator)
+				|| !is_array($group->conditions)
+				|| !($group->operator === 'AND' || $group->operator === 'OR'))
 			{
-				// Ignorer les groupes de conditions invalides
+				// Ignore invalid groups
 				continue;
 			}
 
-			if (!empty($group['join_operator']) && $group['join_operator'] !== 'AND' && $group['join_operator'] !== 'OR') {
+			$group->join_operator ??= 'AND';
+
+			if ($group->join_operator !== 'AND'
+				&& $group->join_operator !== 'OR') {
+				// Ignore invalid join operator
 				continue;
 			}
 
 			$query_group_conditions = [];
 
-			foreach ($group['conditions'] as $position => $condition)
+			foreach ($group->conditions as $position => $condition)
 			{
-				if (!isset($condition['column'], $condition['operator'])
-					|| (isset($condition['values']) && !is_array($condition['values'])))
+				if (!isset($condition->column, $condition->operator)
+					|| (isset($condition->values) && !is_array($condition->values)))
 				{
-					// Ignorer les conditions invalides
+					// Ignore invalid conditions
 					continue;
 				}
 
-				if (!array_key_exists($condition['column'], $columns)) {
+				if (!array_key_exists($condition->operator, self::OPERATORS)) {
+					throw new \InvalidArgumentException('Unknown operator: ' . $condition->operator);
+				}
+
+				if (!array_key_exists($condition->column, $columns)) {
 					// Ignorer une condition qui se rapporte à une colonne
 					// qui n'existe pas, cas possible si on reprend une recherche
 					// après avoir modifié les fiches de membres
@@ -141,24 +235,29 @@ abstract class AdvancedSearch
 					continue;
 				}
 
-				$select_columns[] = $condition['column'];
+				$select_columns[] = $condition->column;
 
 				// Just append the column to the select
-				if ($condition['operator'] === '1') {
+				if ($condition->operator === '1') {
 					continue;
 				}
 
-				$column = $columns[$condition['column']];
+				$column = $columns[$condition->column];
+
+				// Type is required
+				if (!isset($column['type'])) {
+					continue;
+				}
 
 				if (isset($column['where'])) {
-					$query = sprintf($column['where'], $condition['operator']);
+					$query = sprintf($column['where'], $condition->operator);
 				}
 				else {
-					$name = $column['select'] ?? $condition['column'];
-					$query = sprintf('%s %s', $name, $condition['operator']);
+					$name = $column['select'] ?? $condition->column;
+					$query = sprintf('%s %s', $name, $condition->operator);
 				}
 
-				$values = isset($condition['values']) ? $condition['values'] : [];
+				$values = $condition->values ?? [];
 
 				if ($column['type'] == 'tel') {
 					// Normaliser le numéro de téléphone
@@ -177,7 +276,7 @@ abstract class AdvancedSearch
 				}
 
 				// L'opérateur binaire est un peu spécial
-				if ($condition['operator'] === '&' || $condition['operator'] === 'NOT &')
+				if ($condition->operator === '&' || $condition->operator === 'NOT &')
 				{
 					if (empty($values)) {
 						throw new UserException('Aucun choix n\'a été sélectionné');
@@ -194,7 +293,7 @@ abstract class AdvancedSearch
 
 					$query = '(' . implode(' AND ', $new_query) . ')';
 
-					if ($condition['operator'] === 'NOT &') {
+					if ($condition->operator === 'NOT &') {
 						$query = 'NOT ' . $query;
 					}
 				}
@@ -221,7 +320,7 @@ abstract class AdvancedSearch
 						throw new UserException(sprintf('Choix manquant pour le critère n°%d', $position));
 					}
 					elseif ($expected != $found) {
-						throw new \RuntimeException(sprintf('Operator %s expects at least %d parameters, only %d supplied', $condition['operator'], $expected, $found));
+						throw new \RuntimeException(sprintf('Operator %s expects at least %d parameters, only %d supplied', $condition->operator, $expected, $found));
 					}
 
 					for ($i = 0; $i < $expected; $i++) {
@@ -236,10 +335,10 @@ abstract class AdvancedSearch
 			if (count($query_group_conditions))
 			{
 				if ($query_groups !== '') {
-					$query_groups .= ' ' . (empty($group['join_operator']) ? 'AND' : $group['join_operator']) . ' ';
+					$query_groups .= sprintf(' %s ', $group->join_operator);
 				}
 
-				$query_groups.= '(' . implode(' ' . $group['operator'] . ' ', $query_group_conditions) . ')';
+				$query_groups.= '(' . implode(' ' . $group->operator . ' ', $query_group_conditions) . ')';
 			}
 		}
 
@@ -253,8 +352,54 @@ abstract class AdvancedSearch
 		];
 	}
 
+	/**
+	 * Make sure that the user search only contains non-restricted columns
+	 */
+	public function hasRestrictedColumns(array $groups): bool
+	{
+		$columns = $this->columns();
+
+		foreach ($groups as $group) {
+			if (!isset($group->conditions) || !is_array($group->conditions)) {
+				throw new \LogicException('Invalid groups query: invalid conditions array');
+			}
+
+			foreach ($group->conditions as $condition) {
+				if (!isset($condition->column) || !is_string($condition->column)) {
+					throw new \LogicException('Invalid groups query: missing or invalid column value');
+				}
+
+				$column = $columns[$condition->column] ?? null;
+
+				if (!empty($column->restricted)) {
+					return true;
+				}
+			}
+		}
+
+		return false;
+	}
+
 	public function setSession(?Session $session)
 	{
 		$this->session = $session;
+	}
+
+	/**
+	 * Return TRUE if user (as seen in $this->session) can perform SQL searches
+	 */
+	public function isSQLAllowed(): bool
+	{
+		// Only admins can write custom SQL queries, others can only run existing SQL queries
+		return $this->isAdmin();
+	}
+
+	/**
+	 * Return TRUE if user (as seen in $this->session) can peform unprotected SQL searches (any table)
+	 */
+	public function isUnprotectedSQLAllowed(): bool
+	{
+		// Only super-admins can perform unprotected queries
+		return $this->session->canAccess(Session::SECTION_CONFIG, Session::ACCESS_ADMIN);
 	}
 }

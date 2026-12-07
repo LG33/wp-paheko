@@ -2,6 +2,10 @@
 
 namespace Paheko\Files\WebDAV;
 
+use Paheko\Files\Files;
+use Paheko\Utils;
+
+use KD2\WebDAV\Exception;
 use KD2\WebDAV\WOPI;
 
 use const Paheko\WOPI_DISCOVERY_URL;
@@ -20,6 +24,29 @@ class Server
 
 		if (0 !== strpos($uri, '/wopi/')) {
 			return false;
+		}
+
+		// Serve cache of discovery
+		if ($uri === '/wopi/discovery.json') {
+			if ($_SERVER['REQUEST_METHOD'] !== 'GET') {
+				http_response_code(405);
+				return true;
+			}
+
+			$path = Files::getWOPIDiscoveryCachePath();
+
+			if (!$path) {
+				throw new Exception('WOPI support is unavailable', 404);
+			}
+
+			$modified = filemtime($path);
+			$max_age = time() - $modified;
+			Utils::HTTPCache(md5($path), $modified, $max_age, false);
+
+			http_response_code(200);
+			header('Content-Type: application/json');
+			readfile($path);
+			return true;
 		}
 
 		$wopi = new WOPI;
@@ -52,7 +79,6 @@ class Server
 			return true;
 		}
 
-
 		$nc->setServer($dav);
 
 		if ($nc->route($uri)) {
@@ -69,9 +95,14 @@ class Server
 			return false;
 		}
 
-		if (!self::auth()) {
-			http_response_code(401);
-			header('WWW-Authenticate: Basic realm="Please login"');
+		try {
+			// Stop here if auth didn't suceed
+			if (!self::requireAuth()) {
+				return true;
+			}
+		}
+		catch (Exception $e) {
+			$dav->error($e);
 			return true;
 		}
 
@@ -80,7 +111,7 @@ class Server
 		return $dav->route($uri);
 	}
 
-	static public function auth(): bool
+	static public function requireAuth(): bool
 	{
 		$session = Session::getInstance();
 
@@ -91,7 +122,10 @@ class Server
 		$login = $_SERVER['PHP_AUTH_USER'] ?? null;
 		$password = $_SERVER['PHP_AUTH_PW'] ?? null;
 
-		if (!isset($login, $password)) {
+		if (empty($login) || empty($password)) {
+			// Not logged-in, require login
+			http_response_code(401);
+			header('WWW-Authenticate: Basic realm="Please login"');
 			return false;
 		}
 
@@ -99,10 +133,6 @@ class Server
 			return true;
 		}
 
-		if ($session->login($login, $password)) {
-			return true;
-		}
-
-		return false;
+		return $session->loginDAV($login, $password);
 	}
 }

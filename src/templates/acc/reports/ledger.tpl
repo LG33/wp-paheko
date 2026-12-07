@@ -75,7 +75,7 @@
 
 		{foreach from=$account.lines item="line"}
 			<tr>
-				<td class="num"><a href="{$admin_url}acc/transactions/details.php?id={$line.id}">#{$line.id}</a></td>
+				<td class="num"><a href="{$admin_url}acc/transactions/details.php?id={$line.id}">{$line.id}</a></td>
 				{if !empty($criterias.projects_only)}
 				<td class="num" data-spreadsheet-type="string">{link href="!acc/accounts/journal.php?id=%d&year=%d"|args:$line.id_account,$line.id_year label=$line.account_code}</td>
 				{/if}
@@ -157,6 +157,6 @@ document.querySelector('#close_details').onclick = () => {
 </script>
 {/literal}
 
-<p class="help">Toutes les écritures sont libellées en {$config.currency}.</p>
+<p class="help">Toutes les écritures sont libellées en {$currency_symbol}.</p>
 
 {include file="_foot.tpl"}

@@ -575,7 +575,7 @@ code,label,description,position,bookmark
 6235,Primes,,Charge,
 6236,Catalogues et imprimés,,Charge,
 6237,Publications,,Charge,
-6238,"Divers (pourboires, dons courants)",,Charge,
+6238,"Divers (pourboires, dons courants)","Par exemple dons à des associations",Charge,Favori
 624,Transports de biens et transports collectifs du personnel,,Charge,
 6241,Transports sur achats,,Charge,
 6242,Transports sur ventes,,Charge,
@@ -693,7 +693,6 @@ code,label,description,position,bookmark
 668,Autres charges financières,,Charge,
 6683,Mali provenant du rachat par l’entité d’actions et obligations émises par elle-même,,Charge,
 67,Charges exceptionnelles,,Charge,
-6713,"Dons, libéralités",,Charge,
 672,Charges sur exercices antérieurs,,Charge,
 678,Autres charges exceptionnelles,,Charge,
 68,"Dotations aux amortissements, aux dépréciations et aux provisions",,Charge,

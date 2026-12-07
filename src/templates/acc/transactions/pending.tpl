@@ -18,7 +18,7 @@
 			<tr>
 				<td>{$line.year_label}</td>
 				<td>{$line.type_label}</td>
-				<td class="num">{link href="!acc/transactions/details.php?id=%d"|args:$line.id label="#%d"|args:$line.id}</td>
+				<td class="num">{link href="!acc/transactions/details.php?id=%d"|args:$line.id label=$line.id}</td>
 				<td>{$line.date|date_short}</td>
 				<td class="money">{$line.change|abs|raw|money}</td>
 				<td>{$line.reference}</td>

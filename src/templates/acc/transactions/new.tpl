@@ -4,7 +4,7 @@
 
 {if !empty($duplicate_from)}
 <p class="help block">
-	Cette saisie est dupliquée depuis l'écriture {link class="num" href="details.php?id=%d"|args:$duplicate_from label="#%d"|args:$duplicate_from}
+	Cette saisie est dupliquée depuis l'écriture n°{link class="num" href="details.php?id=%d"|args:$duplicate_from label=$duplicate_from}
 </p>
 {/if}
 

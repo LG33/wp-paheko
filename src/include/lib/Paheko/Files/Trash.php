@@ -28,7 +28,7 @@ class Trash
 		],
 		'trash' => [
 			'label' => 'Supprimé le',
-			'order' => 'path %s',
+			'order' => 'trash %s, path %1$s',
 		],
 		'size' => [
 			'label' => 'Taille',
@@ -42,7 +42,7 @@ class Trash
 
 		$tables = File::TABLE;
 
-		$conditions = 'trash IS NOT NULL OR (path LIKE \'trash/%\' AND type = 1)';
+		$conditions = '(trash IS NOT NULL OR (path LIKE \'trash/%\' AND type = 1)) AND SUBSTR(path, 1 + LENGTH(\'trash/\') + 40 + 1, LENGTH(\'versions/\')) != \'versions/\'';
 
 		$list = new DynamicList($columns, $tables, $conditions);
 		$list->orderBy('trash', true);

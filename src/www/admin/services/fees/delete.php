@@ -17,7 +17,7 @@ $csrf_key = 'fee_delete_' . $fee->id();
 $has_subscriptions = $fee->hasSubscriptions();
 
 $form->runIf('delete', function () use ($has_subscriptions, $fee) {
-	if ($has_subscriptions && 0 !== strnatcasecmp($fee->label, trim((string) f('confirm_delete')))) {
+	if ($has_subscriptions && 0 !== Utils::unicodeCaseComparison(trim($fee->label), trim((string) f('confirm_delete')))) {
 		throw new UserException('Merci de recopier le nom du tarif correctement pour confirmer la suppression.');
 	}
 

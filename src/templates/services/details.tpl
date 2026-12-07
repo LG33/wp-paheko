@@ -40,19 +40,9 @@ $can_action = $session->canAccess($session::SECTION_USERS, $session::ACCESS_ADMI
 
 			<th scope="row"><a href="../users/details.php?id={$row.id_user}">{$row.identity}</a></th>
 			<td>
-				{if $row.status == 1 && $row.end_date}
-					En cours
-				{elseif $row.status == 1}
-					<b class="confirm">À jour</b>
-				{elseif $row.status == -1 && $row.end_date}
-					Terminée
-				{elseif $row.status == -1}
-					<b class="error">En retard</b>
-				{else}
-					Pas d'expiration
-				{/if}
+				{tag status=$row.status_color label=$row.status_label}
 			</td>
-			<td>{if $row.paid}<b class="confirm">Oui</b>{else}<b class="error">Non</b>{/if}</td>
+			<td>{if $row.paid}{tag status="green" label="Payé"}{else}{tag status="red" label="À payer"}{/if}</td>
 			<td>{$row.expiry|date_short}</td>
 			<td>{$row.fee}</td>
 			<td>{$row.date|date_short}</td>

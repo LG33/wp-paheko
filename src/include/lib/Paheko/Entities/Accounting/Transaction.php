@@ -25,6 +25,8 @@ use Paheko\ValidationException;
 
 use Paheko\UserTemplate\CommonModifiers;
 
+use DateTime;
+
 class Transaction extends Entity
 {
 	use TransactionLinksTrait;
@@ -118,6 +120,16 @@ class Transaction extends Entity
 
 	protected int $id_year;
 	protected ?int $id_creator = null;
+
+	protected ?DateTime $created = null;
+
+	const FORM_PROPERTIES = [
+		'type',
+		'label',
+		'notes',
+		'reference',
+		'date',
+	];
 
 	protected $_lines;
 	protected $_old_lines = [];
@@ -478,10 +490,10 @@ class Transaction extends Entity
 
 		foreach ($lines as &$line) {
 			if (isset($line['credit'])) {
-				$line['credit'] = Utils::moneyToInteger($line['credit']);
+				$line['credit'] = Utils::moneyToInteger($line['credit'], false);
 			}
 			if (isset($line['debit'])) {
-				$line['debit'] = Utils::moneyToInteger($line['debit']);
+				$line['debit'] = Utils::moneyToInteger($line['debit'], false);
 			}
 		}
 
@@ -635,12 +647,13 @@ class Transaction extends Entity
 
 	public function isLocked(): bool
 	{
-		// locking just got set
-		if ($this->hash && array_key_exists('hash', $this->_modified) && $this->_modified['hash'] === null) {
+		// locking just got set: allow save
+		if ($this->isModified('hash')
+			&& $this->getModifiedProperty('hash') === null) {
 			return false;
 		}
 
-		return $this->hash === null ? false : true;
+		return $this->hash !== null ? true : false;
 	}
 
 	public function canSaveChanges(): bool
@@ -649,7 +662,10 @@ class Transaction extends Entity
 			return true;
 		}
 
-		if ($this->isModified('hash')) {
+		// Don't allow to change hash-chain
+		if ($this->isModified('hash')
+			|| $this->isModified('prev_hash')
+			|| $this->isModified('prev_id')) {
 			return false;
 		}
 
@@ -672,8 +688,11 @@ class Transaction extends Entity
 
 	public function assertCanBeModified(): void
 	{
-		// Allow to change the status
-		if (count($this->_modified) === 1 && array_key_exists('status', $this->_modified)) {
+		// Allow to change the status all the time, even when transactions is locked, or year is closed
+		// because the status is not part of the core properties of the transaction
+		// (eg. you might want to mark a transaction as paid even after the year was closed)
+		if (count($this->_modified) === 1
+			&& $this->isModified('status')) {
 			return;
 		}
 
@@ -753,9 +772,16 @@ class Transaction extends Entity
 		return $out;
 	}
 
-	public function save(bool $selfcheck = true): bool
+	protected function beforeSelfCheck(): void
 	{
-		if ($this->type == self::TYPE_DEBT || $this->type == self::TYPE_CREDIT) {
+		if (!$this->exists()) {
+			$this->created ??= new DateTime;
+		}
+	}
+
+	protected function beforeSave(array $modified): void
+	{
+		if ($this->type === self::TYPE_DEBT || $this->type === self::TYPE_CREDIT) {
 			// Debts and credits add a waiting status
 			// Don't use if ($this->exists()) here as the type can be changed on an existing transaction
 			if (!$this->hasStatus(self::STATUS_PAID)) {
@@ -804,18 +830,28 @@ class Transaction extends Entity
 			// Remove error status when changed
 			$this->removeStatus(self::STATUS_ERROR);
 		}
+	}
 
+	public function save(bool $selfcheck = true, bool $ignore = false): bool
+	{
 		$db = DB::getInstance();
 		$db->begin();
+		$r = parent::save($selfcheck, $ignore);
 
-		if (!parent::save()) {
-			return false;
+		if (!$r) {
+			return $r;
 		}
 
-		foreach ($lines as $line) {
-			$line = $line->line; // Fetch real object
+		$this->saveLines();
+		$db->commit();
+		return $r;
+	}
+
+	protected function saveLines(): void
+	{
+		foreach ($this->getLines() as $line) {
 			$line->id_transaction = $this->id();
-			$line->save(false);
+			$line->save();
 		}
 
 		foreach ($this->_old_lines as $line) {
@@ -823,10 +859,6 @@ class Transaction extends Entity
 				$line->delete();
 			}
 		}
-
-		$db->commit();
-
-		return true;
 	}
 
 	public function removeStatus(int $property): void
@@ -869,7 +901,7 @@ class Transaction extends Entity
 		return $this->hasStatus(self::STATUS_WAITING);
 	}
 
-	public function delete(): bool
+	protected function beforeDelete(): void
 	{
 		if ($this->hash) {
 			throw new ValidationException('Il n\'est pas possible de supprimer une écriture qui a été validée');
@@ -877,23 +909,19 @@ class Transaction extends Entity
 
 		$this->year()->assertCanBeModified();
 
-		Files::delete($this->getAttachementsDirectory());
-
 		$db = DB::getInstance();
-		$db->begin();
+		Files::delete($this->getAttachementsDirectory());
 
 		if ($this->hasStatus(self::STATUS_DEPOSIT)) {
 			// Delete "deposited" status from linked transactions
-			$db->exec(sprintf('UPDATE acc_transactions_lines SET status = (status & ~%d)
-				WHERE id_transaction IN (
+			$sql = sprintf('UPDATE acc_transactions_lines SET status = (status & ~%d)
+				WHERE status & %1$d
+					AND id_transaction IN (
 					SELECT id_transaction FROM acc_transactions_links WHERE id_related = %d
 					UNION SELECT id_related FROM acc_transactions_links WHERE id_transaction = %2$d);',
-				Line::STATUS_DEPOSITED, $this->id()));
+				Line::STATUS_DEPOSITED, $this->id());
+			$db->exec($sql);
 		}
-
-		$r = parent::delete();
-		$db->commit();
-		return $r;
 	}
 
 	public function selfCheck(): void
@@ -984,9 +1012,7 @@ class Transaction extends Entity
 
 	public function importFromDepositForm(?array $source = null): void
 	{
-		if (null === $source) {
-			$source = $_POST;
-		}
+		$source ??= $_POST;
 
 		if (empty($source['amount'])) {
 			throw new UserException('Montant non précisé');
@@ -1003,7 +1029,7 @@ class Transaction extends Entity
 		}
 
 		$line = new Line;
-		$line->importForm([
+		$line->import([
 			'debit'      => $amount,
 			'credit'     => 0,
 			'id_account' => $account,
@@ -1020,25 +1046,45 @@ class Transaction extends Entity
 	 */
 	public function validateUsingConfig(Config $config): void
 	{
+		// If set_all is false, then remove id_project from lines where account is not revenue or expense
+		if (!$config->analytical_set_all) {
+			foreach ($this->getLinesWithAccounts() as $i => $line) {
+				if (isset($line->line->id_project)
+					&& !in_array($line->account_position, [Account::REVENUE, Account::EXPENSE], true)) {
+					if ($this->type === self::TYPE_ADVANCED) {
+						throw new UserException(sprintf('Ligne n°%d : seuls les comptes de charge ou de produit peuvent être affectés à un projet analytique.', $i+1));
+					}
+
+					$line->line->set('id_project', null);
+				}
+			}
+		}
+
 		// Check for analytical projects here, and not in selfCheck
 		// or we won't be able to create project-less transactions
 		// from plugins etc.
 		if (self::TYPE_ADVANCED === $this->type
-			&& $config->get('analytical_mandatory')) {
-			$has_project = false;
+			&& $config->analytical_mandatory) {
+			$has_project = null;
 
-			foreach ($this->getLines() as $line) {
-				if ($line->id_project) {
+			foreach ($this->getLinesWithAccounts() as $line) {
+				if (!in_array($line->account_position, [Account::REVENUE, Account::EXPENSE], true)) {
+					continue;
+				}
+
+				$has_project = false;
+
+				if ($line->line->id_project) {
 					$has_project = true;
 					break;
 				}
 			}
 
-			$this->assert($has_project, 'Aucun projet analytique n\'a été choisi, mais l\'affectation d\'un projet est obligatoire pour toutes les écritures.');
+			$this->assert($has_project !== false, 'Aucun projet analytique n\'a été choisi, mais l\'affectation d\'un projet est obligatoire pour toutes les écritures.');
 		}
 	}
 
-	public function importForm(?array $source = null)
+	public function importForm(?array $source = null): void
 	{
 		$source ??= $_POST;
 
@@ -1065,7 +1111,9 @@ class Transaction extends Entity
 		}
 
 		// Simple two-lines transaction
-		if (isset($source['amount']) && $this->type != self::TYPE_ADVANCED && isset($this->type)) {
+		if (isset($source['amount'])
+			&& $this->type !== self::TYPE_ADVANCED
+			&& isset($this->type)) {
 			if (empty($source['amount'])) {
 				throw new ValidationException('Montant non précisé');
 			}
@@ -1089,6 +1137,8 @@ class Transaction extends Entity
 
 			$line = [
 				'reference' => $source['payment_reference'] ?? null,
+				// Respecting analytical_set_all is done in validateUsingConfig
+				'id_project' => $source['id_project'] ?? null,
 			];
 
 			$source['lines'] = [
@@ -1105,14 +1155,6 @@ class Transaction extends Entity
 					'account' => $source[$accounts[1]->direction] ?? null,
 				],
 			];
-
-			if ($this->type != self::TYPE_TRANSFER || Config::getInstance()->analytical_set_all) {
-				$source['lines'][0]['id_project'] = $source['id_project'] ?? null;
-			}
-
-			if (Config::getInstance()->analytical_set_all) {
-				$source['lines'][1]['id_project'] = $source['lines'][0]['id_project'];
-			}
 
 			unset($line, $accounts, $account, $source['simple']);
 		}
@@ -1154,6 +1196,8 @@ class Transaction extends Entity
 					$l = new Line;
 				}
 
+				// Remove properties we don't want to set
+				unset($line['id_letter'], $line['status']);
 				$l->importForm($line);
 
 				if ($l->isModified('debit') || $l->isModified('credit') || $l->isModified('id_account')) {
@@ -1181,7 +1225,7 @@ class Transaction extends Entity
 			}
 		}
 
-		return parent::importForm($source);
+		parent::importForm($source);
 	}
 
 	public function importFromNewForm(?array $source = null): void
@@ -1205,7 +1249,7 @@ class Transaction extends Entity
 			$source['type'] = constant(self::class . '::TYPE_' . strtoupper($source['type']));
 		}
 
-		if (isset($source['id_year'])) {
+		if (!$this->exists() && isset($source['id_year'])) {
 			$y = $source['id_year'];
 
 			if ($source['id_year'] === 'current') {
@@ -1225,7 +1269,12 @@ class Transaction extends Entity
 			if (!$source['id_year']) {
 				throw new UserException(sprintf('Cannot find a valid open year matching "%s"', $y));
 			}
+
+			// Required, as importForm drops id_year
+			$this->set('id_year', (int)$source['id_year']);
 		}
+
+		unset($source['id_year']);
 
 		if (isset($source['date']) && !is_string($source['date'])) {
 			throw new UserException('Invalid date object');
@@ -1270,10 +1319,10 @@ class Transaction extends Entity
 			$payoff->payment_line->set('reference', $source['payment_reference'] ?? null);
 			$payoff->payment_line->set('id_project', $id_project);
 
-			if (Config::getInstance()->analytical_set_all) {
-				foreach ($this->getLines() as $line) {
-					$line->set('id_project', $id_project);
-				}
+			$set_all = Config::getInstance()->analytical_set_all;
+
+			foreach ($this->getLines() as $line) {
+				$line->set('id_project', $set_all ? $id_project : null);
 			}
 
 			$source['lines'] = $this->getLinesWithAccounts(true, false);
@@ -1715,7 +1764,7 @@ class Transaction extends Entity
 
 		// a = amount, in single currency units
 		if (isset($_GET['a'])) {
-			$amount = Utils::moneyToInteger($_GET['a']);
+			$amount = Utils::moneyToInteger($_GET['a'], false);
 		}
 
 		// a00 = Amount, in cents
@@ -1821,8 +1870,8 @@ class Transaction extends Entity
 			foreach ($_GET['ll'] as $l) {
 				$lock = $l['k'] ?? null;
 				$lines[] = [
-					'debit'            => $l['d0'] ?? Utils::moneyToInteger($l['d'] ?? ''),
-					'credit'           => $l['c0'] ?? Utils::moneyToInteger($l['c'] ?? ''),
+					'debit'            => $l['d0'] ?? Utils::moneyToInteger($l['d'] ?? '', false),
+					'credit'           => $l['c0'] ?? Utils::moneyToInteger($l['c'] ?? '', false),
 					'debit_locked'     => $lock === 'd' || $lock === 'a',
 					'credit_locked'    => $lock === 'c' || $lock === 'a',
 					'account_selector' => $accounts->getSelectorFromCode($l['a'] ?? null),

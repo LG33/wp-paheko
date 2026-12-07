@@ -92,10 +92,6 @@ document.addEventListener('keydown', (evt) => {
 	return false;
 });
 
-if (buttons[0]) {
-	buttons[0].focus();
-}
-
 var q = document.querySelector('.quick-search input[type=text]');
 var qr = document.querySelector('.quick-search button[type=reset]');
 
@@ -122,6 +118,9 @@ if (q && qr) {
 	};
 
 	q.focus();
+}
+else if (buttons[0]) {
+	buttons[0].focus();
 }
 
 function filterTableList() {

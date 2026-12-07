@@ -5,6 +5,7 @@ namespace Paheko\UserTemplate;
 use KD2\DB\DB_Exception;
 use KD2\ErrorManager;
 use KD2\HTTP;
+use KD2\HTTP\URL;
 use KD2\JSONSchema;
 use KD2\Security;
 
@@ -28,7 +29,14 @@ use Paheko\Entities\Email\Email;
 use Paheko\Users\DynamicFields;
 use Paheko\Users\Session;
 
-use const Paheko\{ROOT, WWW_URL, BASE_URL, LOCAL_SECRET_KEY};
+use const Paheko\{
+	ADMIN_URL,
+	BASE_URL,
+	BRINDILLE_ALLOWED_EXTERNAL_HOSTS,
+	LOCAL_SECRET_KEY,
+	ROOT,
+	WWW_URL,
+};
 
 class Functions
 {
@@ -51,6 +59,7 @@ class Functions
 		'admin_files',
 		'delete_file',
 		'api',
+		'http_request',
 		'csv',
 	];
 
@@ -61,15 +70,19 @@ class Functions
 		':redirect' => [self::class, 'compile_redirect'],
 	];
 
-	static public function compile_return(): string
+	static public function compile_return(string $name, string $params, UserTemplate $tpl, int $line): string
 	{
+		if (strlen($params)) {
+			throw new TemplateException(sprintf('Error on line %d: return does not have parameters', $line));
+		}
+
 		return '<?php return; ?>';
 	}
 
 	/**
 	 * Compile function to break inside a loop
 	 */
-	static public function compile_break(string $name, string $params, UserTemplate $tpl, int $line)
+	static public function compile_break(string $name, string $params, UserTemplate $tpl, int $line): string
 	{
 		$in_loop = false;
 		foreach ($tpl->_stack as $element) {
@@ -81,6 +94,10 @@ class Functions
 
 		if (!$in_loop) {
 			throw new TemplateException(sprintf('Error on line %d: break can only be used inside a section', $line));
+		}
+
+		if (strlen($params)) {
+			throw new TemplateException(sprintf('Error on line %d: break does not have parameters', $line));
 		}
 
 		return '<?php break; ?>';
@@ -276,8 +293,8 @@ class Functions
 				try {
 					$schemas[$validate] = JSONSchema::fromString($schema);
 				}
-				catch (\LogicException $e) {
-					throw new TemplateException($e->getMessage(), 0, $e);
+				catch (\InvalidArgumentException|\JsonException $e) {
+					throw new TemplateException('JSON Schema: ' . $e->getMessage(), 0, $e);
 				}
 			}
 
@@ -373,7 +390,13 @@ class Functions
 		}
 
 		$where = implode(' AND ', $where);
-		$db->delete($table, $where, $args);
+
+		try {
+			$db->delete($table, $where, $args);
+		}
+		catch (DB_Exception $e) {
+			throw new TemplateException('SQL error: ' . $e->getMessage(), 0, $e);
+		}
 	}
 
 	static public function captcha(array $params, UserTemplate $tpl, int $line): string
@@ -500,12 +523,18 @@ class Functions
 
 		unset($to);
 
-		// Restrict sending recipients
+		// Restrict recipients count
 		if (!$ut->isTrusted()) {
 			$db = DB::getInstance();
+			$config = Config::getInstance();
 			$email_field = DynamicFields::getFirstEmailField();
-			$internal_count = (int) $db->count('users', $db->where($email_field, 'IN', $params['to']));
-			$external_count = intval(count($params['to']) - $internal_count);
+
+			// Remove organization email address from addresses we need to check
+			$emails = array_filter($params['to'], fn($e) => $e !== $config->org_email);
+
+			// Count number of internal email addresses
+			$internal_count = (int) $db->count('users', $db->where($email_field, 'IN', $emails));
+			$external_count = intval(count($emails) - $internal_count);
 
 			if (($external_count + $external) > 1) {
 				throw new TemplateException(sprintf('Ligne %d: l\'envoi d\'email à une adresse externe est limité à un envoi par page', $line));
@@ -553,7 +582,7 @@ class Functions
 
 		if (!$ut->isTrusted()) {
 			$internal += $internal_count;
-			$external_count += $external_count;
+			$external += $external_count;
 		}
 	}
 
@@ -677,7 +706,7 @@ class Functions
 			$ut::_assign([$params['capture'] => $include->fetch()], $ut, $line);
 		}
 		else {
-			$include->display();
+			echo $include->fetchAndCatchErrors();
 		}
 
 		if (isset($params['keep'])) {
@@ -841,7 +870,149 @@ class Functions
 		Files::delete($ut->module->storage_root() . '/' . $params['path']);
 	}
 
-	static public function api(array $params, UserTemplate $ut, int $line): void
+	static public function http_request(array $params, UserTemplate $ut, int $line): ?string
+	{
+		static $count = 0;
+
+		if (empty($params['url'])) {
+			throw new TemplateException('"url" parameter is missing');
+		}
+
+		if (BRINDILLE_ALLOWED_EXTERNAL_HOSTS === null) {
+			// At least do some validation of external URLs
+			try {
+				URL::validateExternalURL($params['url']);
+			}
+			catch (\InvalidArgumentException $e) {
+				throw new TemplateException('Invalid "url" parameter: ' . $e->getMessage(), 0, $e);
+			}
+		}
+		else {
+			if (!URL::isValidURL($params['url'])) {
+				throw new TemplateException('Invalid "url" parameter: ' . $params['url']);
+			}
+
+			$url = parse_url($params['url']);
+
+			if (!is_array(BRINDILLE_ALLOWED_EXTERNAL_HOSTS)) {
+				throw new \LogicException('BRINDILLE_ALLOWED_EXTERNAL_HOSTS is not an array or NULL');
+			}
+
+			if (!count(BRINDILLE_ALLOWED_EXTERNAL_HOSTS)) {
+				throw new TemplateException('Votre organisation n\'est pas autorisée à effectuer des appels API vers des adresses externes. Contactez votre hébergeur Paheko pour être autorisé.');
+			}
+
+			if (!in_array($url['host'], BRINDILLE_ALLOWED_EXTERNAL_HOSTS, true)) {
+				throw new TemplateException(sprintf('L\'adresse "%s" n\'est pas autorisée pour les appels API externes. Contactez votre hébergeur Paheko.', $url['host']));
+			}
+		}
+
+
+		if (++$count > 5) {
+			throw new TemplateException('Il n\'est pas possible de faire plus de 5 appels HTTP dans la même page.');
+		}
+
+		$url = $params['url'];
+		$method = strtoupper($params['method'] ?? 'GET');
+		$headers = $params['headers'] ?? [];
+
+		if (!is_array($headers)) {
+			throw new TemplateException('"headers" parameter is not an array');
+		}
+
+		$content_type = $params['content_type'] ?? null;
+		$assign_code = $params['assign_code'] ?? null;
+		$assign_body = $params['assign_body'] ?? null;
+		$assign_headers = $params['assign_headers'] ?? null;
+		$display_body = boolval($params['display_body'] ?? false);
+		$debug = boolval($params['debug'] ?? false);
+		$fail = boolval($params['fail'] ?? true);
+		$body = null;
+		$code = null;
+		$return = null;
+
+		unset(
+			$params['url'],
+			$params['method'],
+			$params['headers'],
+			$params['content_type'],
+			$params['assign_body'],
+			$params['assign_code'],
+			$params['assign_headers'],
+			$params['display_body'],
+			$params['debug'],
+			$params['fail']
+		);
+
+		if (in_array($method, ['GET', 'HEAD', 'OPTIONS'], true)) {
+			$url .= '?' . http_build_query($params);
+		}
+		elseif (count($params)) {
+			$body = $params['body'] ?? null;
+			$body ??= $params;
+			$content_type ??= 'application/x-www-form-urlencoded';
+
+			if ($content_type === 'application/json' || $content_type === 'json') {
+				$content_type = 'application/json';
+				$body = json_encode($body);
+			}
+
+			$headers['Content-Type'] = $content_type;
+			unset($params['body']);
+		}
+
+		$http = new HTTP;
+		$http->http_options['max_redirects'] = 0;
+		$http->user_agent = sprintf('Paheko/Brindille (abuse report: %s)', ADMIN_URL . 'legal.php');
+
+		$r = $http->request($method, $url, $body, $headers);
+
+		$code = $r->status;
+		$return = $r->body;
+
+		if ($fail && $r->fail) {
+			throw new TemplateException(sprintf('External API request failed: %d - %s', $code, $r->error));
+		}
+		elseif ($r->fail) {
+			$return = $r->error;
+		}
+
+		$out = '';
+
+		if ($debug) {
+			$d = [
+				'request' => $r->request,
+				'response' => (string) $r->headers . "\r\n" . $r->body,
+			];
+
+			$out .= $ut->_callFunction('debug', $d, $line);
+		}
+
+		if ($display_body) {
+			$out .= $r->body;
+		}
+
+		if (isset($r->headers['Content-Type'])
+			&& false !== strpos($r->headers['Content-Type'], '/json')) {
+			$return = @json_decode($return);
+		}
+
+		if ($assign_body) {
+			$ut->assign($assign_body, $return);
+		}
+
+		if ($assign_code) {
+			$ut->assign($assign_code, $code);
+		}
+
+		if ($assign_headers) {
+			$ut->assign($assign_headers, (array) $r->headers);
+		}
+
+		return $out;
+	}
+
+	static public function api(array $params, UserTemplate $ut, int $line): ?string
 	{
 		if (empty($params['path'])) {
 			throw new TemplateException('"path" parameter is missing');
@@ -855,11 +1026,19 @@ class Functions
 		$method = strtoupper($params['method']);
 		$assign = $params['assign'] ?? null;
 		$assign_code = $params['assign_code'] ?? null;
+		$debug = boolval($params['debug'] ?? false);
+		$display = boolval($params['display'] ?? false);
 		$fail = $params['fail'] ?? true;
-		$access_level = null;
-		$url = null;
+		$access_level = $params['access'] ?? 'admin';
+		$body = null;
+		$code = null;
+		$return = null;
 
-		unset($params['method'], $params['path'], $params['assign'], $params['assign_code'], $params['fail']);
+		unset($params['method'], $params['path'], $params['assign'], $params['display'], $params['assign_code'], $params['fail']);
+
+		if (!preg_match('!^[a-z]+(?:/[a-z0-9_-]+)*$!', $path)) {
+			throw new TemplateException('Invalid API path: ' . $path);
+		}
 
 		if (isset($params['url'])) {
 			if (empty($params['user'])) {
@@ -870,67 +1049,62 @@ class Functions
 				throw new TemplateException('"password" parameter is missing');
 			}
 
-			$url = str_replace('://', '://' . $params['user'] . '@' . $params['password'], $params['url']);
-			unset($params['user'], $params['password'], $params['url']);
-		}
-		else {
-			$access_level = $params['access'] ?? 'admin';
-			unset($params['access_level']);
-		}
+			$params['url'] = rtrim($params['url'], '/') . '/api/' . ltrim($path, '/');
 
-		$body = null;
+			// Add user:password auth
+			$params['url'] = preg_replace('!^https?://!', '$0' . $params['user'] . ':' . $params['password'] . '@', $params['url']);
+
+			// Params have different names
+			$params['assign_body'] = $assign;
+			$params['display_body'] = $display;
+
+			return self::http_request($params, $ut, $line);
+		}
 
 		if ($method !== 'GET' && array_key_exists('body', $params)) {
 			$body = $params['body'];
 			unset($params['body']);
 		}
 
-		$code = null;
-		$return = null;
+		unset(
+			$params['path'],
+			$params['method'],
+			$params['assign'],
+			$params['assign_code'],
+			$params['debug'],
+			$params['display'],
+			$params['fail'],
+			$params['access']
+		);
 
-		// External HTTP request
-		if ($url) {
-			$http = new HTTP;
-			$url = rtrim($url, '/') . '/' . $path;
-			$body ??= json_encode($params);
+		$api = new API($method, $path, $params, false);
 
-			if ($method === 'POST') {
-				$r = $http->POST($url, $body, $http::JSON);
-			}
-			else {
-				$r = $http->GET($url);
-			}
-
-			if ($fail && $r->fail) {
-				$body = json_decode($r->body);
-				throw new TemplateException(sprintf('External API request failed: %d - %s', $r->status, $body->error ?? $r->error));
-			}
-
-			$code = $r->status;
-			$return = $r->body;
-
-			if ($assign && isset($r->headers['Content-Type']) && false !== strpos($r->headers['Content-Type'], '/json')) {
-				$return = @json_decode($return);
-			}
+		if ($access_level) {
+			$api->setAccessLevelByName($access_level);
 		}
-		// Internal request
-		else {
-			$api = new API($method, $path, $params, false);
 
-			if ($access_level) {
-				$api->setAccessLevelByName($access_level);
+		$api->setAllowedFilesRoot($ut->module->storage_root());
+
+		try {
+			$return = $api->route();
+		}
+		catch (APIException $e) {
+			if ($fail) {
+				throw new TemplateException(sprintf('Internal API request failed: %d - %s', $e->getCode(), $e->getMessage()));
 			}
 
-			$api->setAllowedFilesRoot($ut->module->storage_root());
+			return null;
+		}
 
-			try {
-				$return = $api->route();
-			}
-			catch (APIException $e) {
-				if ($fail) {
-					throw new TemplateException(sprintf('Internal API request failed: %d - %s', $e->getCode(), $e->getMessage()));
-				}
-			}
+		$out = '';
+
+		if ($debug) {
+			$d = [
+				'request' => $method . ' ' . $path,
+				'response' => $return,
+			];
+
+			$out .= $ut->_callFunction('debug', $d, $line);
 		}
 
 		if ($assign_code) {
@@ -940,6 +1114,16 @@ class Functions
 		if ($assign) {
 			$ut->assign($assign, $return);
 		}
+
+		if ($display) {
+			if (is_array($return)) {
+				$return = json_encode($return, JSON_PRETTY_PRINT);
+			}
+
+			$out .= $return;
+		}
+
+		return $out;
 	}
 
 	static public function csv(array $params, UserTemplate $ut, int $line): string

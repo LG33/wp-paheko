@@ -19,6 +19,7 @@ use Paheko\ValidationException;
 
 use KD2\SMTP;
 use KD2\DB\EntityManager as EM;
+use KD2\DB\SQLite3;
 
 use KD2\Graphics\SVG\Avatar;
 
@@ -52,9 +53,9 @@ class Users
 		}
 	}
 
-	static protected function iterateEmails(array $sql, string $email_column = '_email'): \Generator
+	static protected function iterateEmails(SQLite3 $db, array $sql, string $email_column = '_email'): \Generator
 	{
-		foreach (DB::getInstance()->iterate(implode(' UNION ALL ', $sql)) as $row) {
+		foreach ($db->iterate(implode(' UNION ALL ', $sql)) as $row) {
 			yield $row->$email_column => $row;
 		}
 	}
@@ -67,14 +68,19 @@ class Users
 	{
 		$db = DB::getInstance();
 		$fields = DynamicFields::getEmailFields();
+		$identity = DynamicFields::getNameFieldsSQL();
 		$sql = [];
 		$where = $id_category ? sprintf('id_category = %d', $id_category) : 'id_category IN (SELECT id FROM users_categories WHERE hidden = 0)';
 
 		foreach ($fields as $field) {
-			$sql[] = sprintf('SELECT *, %s AS _email, NULL AS preferences FROM users WHERE %s AND %1$s IS NOT NULL', $db->quoteIdentifier($field), $where);
+			$sql[] = sprintf(
+				'SELECT %s AS identity, *, %s AS _email, NULL AS preferences FROM users WHERE %s AND %1$s IS NOT NULL',
+				$identity,
+				$db->quoteIdentifier($field),
+				$where);
 		}
 
-		return self::iterateEmails($sql);
+		return self::iterateEmails($db, $sql);
 	}
 
 	/**
@@ -97,23 +103,28 @@ class Users
 		}
 
 		$fields = DynamicFields::getEmailFields();
+		$identity = DynamicFields::getNameFieldsSQL('u');
 		$sql = [];
 
 		foreach ($fields as $field) {
-			$sql[] = sprintf('SELECT u.*, u.%s AS _email, NULL AS preferences FROM users u INNER JOIN users_active_services s ON s.id = u.id
-				WHERE s.service = %d AND %1$s IS NOT NULL', $db->quoteIdentifier($field), $id_service);
+			$sql[] = sprintf('SELECT %s AS identity, u.*, u.%s AS _email, NULL AS preferences FROM users u INNER JOIN users_active_services s ON s.id = u.id
+				WHERE s.service = %d AND %1$s IS NOT NULL', $identity, $db->quoteIdentifier($field), $id_service);
 		}
 
-		return self::iterateEmails($sql);
+		return self::iterateEmails($db, $sql);
 	}
 
 	static public function iterateEmailsBySearch(int $id_search): iterable
 	{
-		$db = DB::getInstance();
-
+		// Make sure the query is protected and safe, by going through search this is using a restricted connection
 		$s = Search::get($id_search);
-		// Make sure the query is protected and safe, by doing a protectSelect
 		$s->query(['limit' => 1]);
+
+		// Make sure we fetch user data from restricted connection
+		$rules = $s->getProtectedTables();
+		$rules['temp.'] = [];
+		$db = DB::getInstance()->getRestrictedConnection(['rules' => $rules, 'unicode_like' => true]);
+
 
 		$header = $s->getHeader();
 		$id_column = null;
@@ -144,24 +155,26 @@ class Users
 		$columns = implode(', ', $columns);
 
 		// We only need the user id, store it in a temporary table for now
-		$db->exec(sprintf('DROP TABLE IF EXISTS users_tmp_search; CREATE TEMPORARY TABLE IF NOT EXISTS users_tmp_search (%s);', $columns));
+		$db->exec(sprintf('CREATE TEMPORARY TABLE IF NOT EXISTS users_tmp_search (%s);', $columns));
 		$db->exec(sprintf('INSERT INTO users_tmp_search SELECT * FROM (%s)', $s->SQL(['no_limit' => true])));
 
 		$fields = DynamicFields::getEmailFields();
+		$identity = DynamicFields::getNameFieldsSQL('u');
 
 		$sql = [];
 
 		foreach ($fields as $field) {
-			$sql[] = sprintf('SELECT s.*, u.*, u.%s AS _email, NULL AS preferences
+			$sql[] = sprintf('SELECT %s AS identity, s.*, u.*, u.%s AS _email, NULL AS preferences
 				FROM users u
 				INNER JOIN users_tmp_search AS s ON s.%s = u.id
-				WHERE u.%1$s IS NOT NULL',
+				WHERE u.%2$s IS NOT NULL',
+				$identity,
 				$db->quoteIdentifier($field),
 				$db->quoteIdentifier($id_column)
 			);
 		}
 
-		return self::iterateEmails($sql);
+		return self::iterateEmails($db, $sql);
 	}
 
 	static public function listByCategory(?int $id_category = null, ?Session $session = null): DynamicList
@@ -371,23 +384,48 @@ class Users
 		return EM::findOne(User::class, 'SELECT * FROM @TABLE_view WHERE ' . $field . ' = ? COLLATE U_NOCASE LIMIT 1;', $login);
 	}
 
-	static public function deleteSelected(array $ids): void
+	static public function validateSelectedCanBeDeletedBy(array $ids, ?Session $session): void
+	{
+		if (!$session) {
+			return;
+		}
+
+		$logged_user_id = $session::getUserId();
+
+		if ($logged_user_id && in_array($logged_user_id, $ids, true)) {
+			throw new UserException('Il n\'est pas possible de supprimer son propre compte.');
+		}
+
+		if ($session->user()->isSuperAdmin()) {
+			return;
+		}
+
+		$db = DB::getInstance();
+		$sql = 'SELECT 1 FROM users u INNER JOIN users_categories uc ON uc.id = u.id_category WHERE perm_config = ? LIMIT 1;';
+
+		if ($db->firstColumn($sql, Session::ACCESS_ADMIN)) {
+			throw new UserException('Il n\'est pas possible de supprimer un compte administrateur sans être administrateur.');
+		}
+
+		$sql = 'SELECT 1 FROM users u INNER JOIN users_categories uc ON uc.id = u.id_category WHERE perm_users = ? LIMIT 1;';
+
+		if (!$session->canAccess(Session::SECTION_USERS, Session::ACCESS_ADMIN)
+			&& $db->firstColumn($sql, Session::ACCESS_ADMIN)) {
+			throw new UserException('Il n\'est pas possible de supprimer un compte gestionnaire sans être gestionnaire.');
+		}
+	}
+
+	static public function deleteSelected(array $ids, ?Session $session): void
 	{
 		$ids = array_map('intval', $ids);
 
-		if ($logged_user_id = Session::getUserId()) {
-			if (in_array($logged_user_id, $ids)) {
-				throw new UserException('Il n\'est pas possible de supprimer son propre compte.');
-			}
-		}
+		self::validateSelectedCanBeDeletedBy($ids, $session);
 
 		foreach ($ids as $id) {
 			Files::delete(File::CONTEXT_USER . '/' . $id);
 		}
 
 		$db = DB::getInstance();
-
-		// Suppression du membre
 		$db->delete(User::TABLE, $db->where('id', $ids));
 	}
 
@@ -413,7 +451,7 @@ class Users
 		$ids = array_map('intval', $ids);
 
 		// Don't allow current user ID to change his/her category
-		$logged_user_id = $session->user()->id();
+		$logged_user_id = $session->user()->exists() ? $session->user()->id() : null;
 		$ids = array_filter($ids, fn($a) => $a != $logged_user_id);
 
 		$conditions = [];

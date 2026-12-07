@@ -2,19 +2,25 @@
 
 {include file="acc/_year_select.tpl"}
 
-{if $has_transactions_from_other_years}
-<p class="actions">
-	{if !$only_this_year}
-		{linkbutton shape="eye-off" label="Cacher les écritures d'autres exercices" href="?id=%d&only=1"|args:$account.id}
-	{else}
-		{linkbutton shape="eye" label="Afficher les écritures de tous les exercices" href="?id=%d&only=0"|args:$account.id}
-	{/if}
-</p>
-{/if}
+<form method="get" action="">
+	<input type="hidden" name="id" value="{$account.id}" />
+	<nav class="actions">
+		<dl class="filter">
+			<dt>Filtrer&nbsp;:</dt>
+			{input type="checkbox" name="ignored" value=1 label="Lignes ignorées" default=$show_ignored onchange="this.form.submit();" present=false}
 
-{if isset($_GET['marked'])}
+			{if $has_transactions_from_other_years}
+				{input type="checkbox" name="all_years" value=1 label="Tous les exercices" default=$all_years onchange="this.form.submit();" present=false}
+			{/if}
+		</dl>
+		<noscript><input type="submit" /></noscript>
+	</nav>
+</form>
+
+
+{if $_GET.msg === 'IGNORED'}
 <p class="confirm block">
-	Les lignes ont bien été marquées comme déposées.
+	Les lignes ont bien été ignorées.
 </p>
 {/if}
 
@@ -40,20 +46,25 @@
 		{include file="common/dynamic_list_head.tpl" check=true list=$journal use_buttons=true}
 
 		{foreach from=$journal->iterate() item="line"}
-				<tr>
+				<tr{if $line.ignored} class="disabled"{/if}>
 					<td class="check">
 						{input type="checkbox" name="deposit[%d]"|args:$line.id_line value="1" data-debit=$line.debit|abs data-credit=$line.credit default=$line.checked}
 					</td>
-					<td class="num"><a href="{$admin_url}acc/transactions/details.php?id={$line.id}">#{$line.id}</a></td>
+					{if $journal->hasColumn('ignored')}
+						<td class="icon">{if $line.ignored}{icon shape="eye-off" title="Cachée"}{/if}</td>
+					{/if}
+					<td class="num"><a href="{$admin_url}acc/transactions/details.php?id={$line.id}">{$line.id}</a></td>
 					<td>{$line.date|date_short}</td>
-					{if !$only_this_year}
+					{if $journal->hasColumn('year_label')}
 						<td>{$line.year_label}</td>
 					{/if}
 					<td>{$line.reference}</td>
 					<td>{$line.line_reference}</td>
 					<th scope="row">{$line.label}</th>
 					<td class="money">{$line.debit|raw|money}</td>
-					<td class="money">{if $line.running_sum > 0}-{/if}{$line.running_sum|abs|raw|money:false}</td>
+					{if $journal->hasColumn('running_sum')}
+						<td class="money">{if $line.running_sum > 0}-{/if}{$line.running_sum|abs|raw|money:false}</td>
+					{/if}
 					<td></td>
 				</tr>
 			{/foreach}
@@ -65,12 +76,10 @@
 			Total des montants : <mark id="lines_total">0</mark>
 		</p>
 
-		<p class="actions">
-			{button type="submit" class="minor" name="mark" label="Marquer comme déposé" shape="check" value=1}
-		</p>
 		<p class="submit">
 			{csrf_field key=$csrf_key}
 			{button type="submit" name="create" label="Renseigner le dépôt" class="main" shape="right"}
+			{button type="submit" class="minor" name="mark" label="Ignorer les lignes sélectionnées" shape="eye-off" value=1}
 		</p>
 	</form>
 	{literal}

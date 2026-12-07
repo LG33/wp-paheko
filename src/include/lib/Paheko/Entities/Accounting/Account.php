@@ -305,6 +305,17 @@ class Account extends Entity
 	protected int $type;
 	protected bool $user = false;
 	protected bool $bookmark = false;
+	protected bool $archived = false;
+
+	const FORM_PROPERTIES = [
+		'code',
+		'label',
+		'description',
+		'position',
+		'type',
+		'bookmark',
+		'archived',
+	];
 
 	protected $_position = [];
 	protected ?Chart $_chart = null;
@@ -324,8 +335,8 @@ class Account extends Entity
 			$this->assert(preg_match('/^[a-z0-9_]+$/i', $this->code), 'Le numéro de compte ne peut comporter que des lettres et des chiffres.');
 		}
 
-		$this->assert(strlen($this->label) <= 200, 'L\'intitulé de compte ne peut faire plus de 200 caractères.');
-		$this->assert(!isset($this->description) || strlen($this->description) <= 2000, 'La description de compte ne peut faire plus de 2000 caractères.');
+		$this->assert(mb_strlen($this->label) <= 200, 'L\'intitulé de compte ne peut faire plus de 200 caractères.');
+		$this->assert(!isset($this->description) || mb_strlen($this->description) <= 2000, 'La description de compte ne peut faire plus de 2000 caractères.');
 
 		$this->assert(!empty($this->id_chart), 'Aucun plan comptable lié');
 
@@ -660,7 +671,8 @@ class Account extends Entity
 
 	public function canLetter(): bool
 	{
-		return $this->type === self::TYPE_THIRD_PARTY;
+		return $this->type === self::TYPE_THIRD_PARTY
+			|| $this->type === self::TYPE_INTERNAL;
 	}
 
 	public function getPosition(int $id_year): int
@@ -739,9 +751,13 @@ class Account extends Entity
 		}
 	}
 
-	public function getDepositJournal(int $id_year, bool $only_this_year, array $checked = []): DynamicList
+	public function getDepositJournal(?int $id_year, bool $show_ignored, array $checked = []): DynamicList
 	{
 		$columns = [
+			'ignored' => [
+				'label' => 'Ignorée',
+				'select' => sprintf('(l.status & %d)', Line::STATUS_IGNORED),
+			],
 			'id' => [
 				'label' => 'Num.',
 				'select' => 't.id',
@@ -801,7 +817,12 @@ class Account extends Entity
 			Transaction::STATUS_OPENING_BALANCE
 		);
 
-		if ($only_this_year) {
+		if (!$show_ignored) {
+			$conditions .= sprintf(' AND NOT (l.status & %d)', Line::STATUS_IGNORED);
+			unset($columns['ignored']['label']);
+		}
+
+		if ($id_year) {
 			$conditions .= ' AND t.id_year = ' . (int)$id_year;
 			unset($columns['year_label']);
 		}
@@ -841,7 +862,7 @@ class Account extends Entity
 		);
 	}
 
-	public function getDepositMissingBalance(int $id_year, bool $only_this_year): int
+	public function getDepositMissingBalance(int $id_year): int
 	{
 		$sql = 'SELECT SUM(l.debit)
 			FROM acc_transactions_lines l
@@ -852,7 +873,7 @@ class Account extends Entity
 				AND NOT (t.status & ?)
 			ORDER BY t.date, t.id;';
 
-		$sql = sprintf($sql, $only_this_year ? sprintf('t.id_year = %s AND ', $id_year) : '');
+		$sql = sprintf($sql, $id_year ? sprintf('t.id_year = %s AND ', $id_year) : '');
 
 		$deposit_balance = DB::getInstance()->firstColumn($sql,
 			$this->code,
@@ -865,6 +886,17 @@ class Account extends Entity
 		return $account_balance - $deposit_balance;
 	}
 
+	public function markLinesAsIgnored(array $ids)
+	{
+		if ($this->type !== self::TYPE_OUTSTANDING) {
+			throw new \LogicException('This account cannot deposit transactions.');
+		}
+
+		$ids = implode(',', array_map('intval', $ids));
+		$sql = sprintf('UPDATE acc_transactions_lines SET status = (status | %d) WHERE id IN (%s);', Line::STATUS_IGNORED, $ids);
+		DB::getInstance()->exec($sql);
+	}
+
 	public function markLinesAsDeposited(array $ids)
 	{
 		if ($this->type !== self::TYPE_OUTSTANDING) {
@@ -872,7 +904,7 @@ class Account extends Entity
 		}
 
 		$ids = implode(',', array_map('intval', $ids));
-		$sql = sprintf('UPDATE acc_transactions_lines SET status = (status | %d) WHERE id IN (%s);', Line::STATUS_DEPOSITED, $ids);
+		$sql = sprintf('UPDATE acc_transactions_lines SET status = ((status | %d) & ~%d) WHERE id IN (%s);', Line::STATUS_DEPOSITED, Line::STATUS_IGNORED, $ids);
 		DB::getInstance()->exec($sql);
 	}
 
@@ -899,12 +931,11 @@ class Account extends Entity
 
 	public function importLimitedForm(?array $source = null)
 	{
-		if (null === $source) {
-			$source = $_POST;
-		}
+		$source ??= $_POST;
 
-		$data = array_intersect_key($source, array_flip(['type', 'description']));
-		parent::import($data);
+		$allowed = ['description', 'bookmark', 'bookmark_present', 'archived', 'archived_present'];
+		$data = array_intersect_key($source, array_flip($allowed));
+		$this->importForm($data);
 	}
 
 	public function canDelete(): bool
@@ -1013,12 +1044,14 @@ class Account extends Entity
 		return $this->_chart;
 	}
 
-	public function save(bool $selfcheck = true): bool
+	protected function beforeSelfCheck(): void
 	{
 		$this->setLocalRules();
-		$ok = parent::save($selfcheck);
+	}
+
+	protected function afterSave(array $modified): void
+	{
 		DB::getInstance()->exec(sprintf('REPLACE INTO config (key, value) VALUES (\'last_chart_change\', %d);', time()));
-		return $ok;
 	}
 
 	public function position_name(): string
@@ -1031,11 +1064,9 @@ class Account extends Entity
 		return self::TYPES_NAMES[$this->type];
 	}
 
-	public function importForm(?array $source = null)
+	public function importForm(?array $source = null): void
 	{
-		if (null === $source) {
-			$source = $_POST;
-		}
+		$source ??= $_POST;
 
 		if (isset($source['code_value'], $source['code_base'])) {
 			$source['code'] = trim($source['code_base']) . trim($source['code_value']);
@@ -1133,7 +1164,7 @@ class Account extends Entity
 			if (null === $transaction) {
 				$transaction = new Transaction;
 				$transaction->id_year = $year->id();
-				$transaction->importForm((array) $row);
+				$transaction->import((array) $row);
 
 				$line = new Line;
 				$line->id_account = $this->id();
@@ -1145,7 +1176,7 @@ class Account extends Entity
 
 				if (!empty($source[$i])) {
 					$transaction->importForm($source[$i]);
-					$line->importForm([
+					$line->import([
 						'reconciled' => !empty($source[$i]['reconcile']),
 						'reference'  => $source[$i]['payment_ref'] ?? null,
 					]);

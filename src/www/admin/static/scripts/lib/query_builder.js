@@ -86,6 +86,11 @@
 		var options = {};
 		for (column in this.columns)
 		{
+			// Insert horizontal rule
+			if (this.columns[column].hasOwnProperty('hr_before')) {
+				options[column + '_hr'] = null;
+			}
+
 			options[column] = this.columns[column].label;
 		}
 
@@ -388,9 +393,15 @@
 
 		for (var i in options)
 		{
+			// Insert horizontal rule
+			if (options[i] === null) {
+				select.appendChild(document.createElement('hr'));
+				continue;
+			}
+
 			var option = document.createElement('option');
 			option.value = i;
-			option.innerHTML = options[i];
+			option.innerText = options[i];
 			select.appendChild(option);
 		}
 

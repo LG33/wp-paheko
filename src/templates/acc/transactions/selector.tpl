@@ -13,7 +13,7 @@
 		<tbody>
 		{foreach from=$list item="row"}
 			<tr>
-				<td class="num"><a>#{$row.id}</a></td>
+				<td class="num"><a>{$row.id}</a></td>
 				<th scope="row">
 					{$row.label}
 				</th>

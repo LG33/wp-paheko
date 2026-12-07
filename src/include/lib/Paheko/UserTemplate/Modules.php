@@ -103,10 +103,6 @@ class Modules
 			}
 		}
 
-		if (!$db->test(Module::TABLE, 'web = 1 AND enabled = 1')) {
-			$db->exec('UPDATE modules SET enabled = 1 WHERE id = (SELECT id FROM modules WHERE web = 1 ORDER BY system DESC LIMIT 1);');
-		}
-
 		$db->commit();
 
 		return $errors;
@@ -284,21 +280,19 @@ class Modules
 	{
 		$module = EM::findOne(Module::class, 'SELECT * FROM @TABLE WHERE web = 1 AND enabled = 1 LIMIT 1;');
 
-		// Just in case
+		// Just in case we have no web module enabled
+		// fallback to default module
 		if (!$module) {
-			$module = EM::findOne(Module::class, 'SELECT * FROM @TABLE WHERE web = 1 LIMIT 1;');
+			// Maybe we need to rescan modules?
+			self::refresh();
+			$module = Modules::get('web');
 
 			if (!$module) {
-				// Maybe we need to rescan modules?
-				self::refresh();
-				$module = EM::findOne(Module::class, 'SELECT * FROM @TABLE WHERE web = 1 LIMIT 1;');
-
-				if (!$module) {
-					throw new \LogicException('No web module exists');
-				}
+				throw new \LogicException('No web module exists');
 			}
 
 			$module->set('enabled', true);
+			$module->set('web', true);
 			$module->save();
 		}
 
@@ -309,19 +303,34 @@ class Modules
 
 	static public function route(string $uri): void
 	{
+		// Just a quick sanity check
+		if (false !== strpos(rawurldecode($uri), '..')
+			|| false !== strpos(rawurldecode($uri), '.php')) {
+			throw new UserException('Unknown path.', 404);
+		}
+
 		$page = null;
 		$path = null;
 		$has_local_file = null;
 		$has_dist_file = null;
+		$session = Session::getInstance();
 
 		// We are looking for a module
 		if (substr($uri, 0, 2) == 'm/') {
 			$path = substr($uri, 2);
 			$name = strtok($path, '/');
 			$path = strtok('');
+
 			$module = self::get($name);
 
 			if (!$module) {
+				throw new UserException('This page does not exist.', 404);
+			}
+
+			// Disable web module access via /m/web/ if site is disabled and user is not logged-in
+			if ($module->web
+				&& Config::getInstance()->site_disabled
+				&& !$session->isLogged()) {
 				throw new UserException('This page does not exist.', 404);
 			}
 		}
@@ -337,16 +346,6 @@ class Modules
 		if (!$path || substr($path, -1) == '/') {
 			$path .= 'index.html';
 		}
-		// Redirect /m/module/directory to /m/module/directory/
-		elseif ($module->hasLocalDir($path)) {
-			// Unless this directory doesn't have an index
-			if (!$module->hasLocalFile($path . '/' . $module::INDEX_FILE)) {
-				throw new UserException('This path does not exist, sorry.', 404);
-			}
-
-			Utils::redirect('/' . $uri . '/');
-			return;
-		}
 
 		$name = Utils::basename($uri);
 
@@ -355,8 +354,6 @@ class Modules
 		if (substr($name, 0, 1) === '_' || $name === Module::META_FILE) {
 			throw new UserException('This address is private', 403);
 		}
-
-		$session = Session::getInstance();
 
 		// Find out web path
 		if ($module->web && $module->enabled && substr($uri, 0, 2) !== 'm/') {
@@ -379,6 +376,7 @@ class Modules
 
 				if ($status === Page::STATUS_DRAFT) {
 					$path = '404.html';
+					$page = null;
 				}
 				elseif ($status === Page::STATUS_PRIVATE && !$session->isLogged()) {
 					Utils::redirect('!login.php?p=1&r=' . Utils::getRequestURI());
@@ -395,12 +393,13 @@ class Modules
 			}
 		}
 		// 404 if module is not enabled, except for icon
-		elseif (!$module->enabled && !$module->system && $path != Module::ICON_FILE) {
+		elseif (!$module->enabled && !$module->system && $path !== Module::ICON_FILE) {
 			throw new UserException('This page is currently disabled.', 404);
 		}
 
-		// Restrict access
-		if (isset($module->restrict_section, $module->restrict_level)) {
+		// Restrict access (other than to icon)
+		if ($path !== Module::ICON_FILE
+			&& isset($module->restrict_section, $module->restrict_level)) {
 			if (!$session->isLogged()) {
 				Utils::redirect('!login.php');
 			}
@@ -413,6 +412,13 @@ class Modules
 
 		// Check if the file actually exists in the module
 		if (!$has_local_file && !$has_dist_file) {
+			// Redirect eg. /m/bookings/manage to /m/bookings/manage/
+			if ((false === strpos(Utils::basename($path), '.'))
+				&& $module->hasFile($path . '/index.html')) {
+				Utils::redirect('/' . $uri . '/');
+				return;
+			}
+
 			throw new UserException('This path does not exist, sorry.', 404);
 		}
 
@@ -492,7 +498,7 @@ class Modules
 				}
 
 				// Same for dist file
-				if ($dist_file = $module->fetchDistFile($local_name)) {
+				if ($module->hasDistFile($local_name) && ($dist_file = $module->fetchDistFile($local_name))) {
 					if (md5($dist_file) == md5($content)) {
 						continue;
 					}

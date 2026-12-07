@@ -14,6 +14,7 @@ use Paheko\Accounting\AdvancedSearch as Accounting_AdvancedSearch;
 use Paheko\Users\AdvancedSearch as Users_AdvancedSearch;
 
 use KD2\DB\DB_Exception;
+use KD2\Form;
 
 class Search extends Entity
 {
@@ -49,6 +50,8 @@ class Search extends Entity
 	 */
 	const LIMIT_REGEXP = '/LIMIT\s+\d+(?:\s*,\s*-?\d+|\s+OFFSET\s+-?\d+)?(?!.*LIMIT\s+-?\d+|.*\))/is';
 
+	const FORM_PROPERTIES = ['id_user', 'label', 'description'];
+
 	protected ?int $id;
 	protected ?int $id_user = null;
 	protected string $label;
@@ -66,9 +69,9 @@ class Search extends Entity
 	{
 		parent::selfCheck();
 
-		$this->assert(strlen($this->label) > 0, 'Le champ libellé doit être renseigné');
-		$this->assert(strlen($this->label) <= 500, 'Le champ libellé est trop long');
-		$this->assert(is_null($this->description) || strlen($this->description) <= 50000, 'Le champ description est trop long');
+		$this->assert(mb_strlen($this->label) > 0, 'Le champ libellé doit être renseigné');
+		$this->assert(mb_strlen($this->label) <= 500, 'Le champ libellé est trop long');
+		$this->assert(is_null($this->description) || mb_strlen($this->description) <= 10000, 'Le champ description est trop long');
 
 		$db = DB::getInstance();
 
@@ -80,6 +83,7 @@ class Search extends Entity
 		$this->assert(array_key_exists($this->target, self::TARGETS));
 
 		$this->assert(strlen($this->content), 'Le contenu de la recherche ne peut être vide');
+		$this->assert(strlen($this->content) <= 100_000, 'Le contenu de la recherche est trop long');
 
 		if ($this->type === self::TYPE_JSON) {
 			$this->assert(json_decode($this->content) !== null, 'Recherche invalide pour le type JSON');
@@ -93,7 +97,8 @@ class Search extends Entity
 		}
 
 		if ($this->type == self::TYPE_JSON) {
-			$this->_list = $this->getAdvancedSearch()->make($this->content);
+			$this->_list = $this->getAdvancedSearch()->make(json_decode($this->content));
+			$this->_list->setRestrictedTables($this->getProtectedTables());
 			return $this->_list;
 		}
 		else {
@@ -119,7 +124,7 @@ class Search extends Entity
 
 	public function transformToSQL()
 	{
-		if ($this->type != self::TYPE_JSON) {
+		if ($this->type !== self::TYPE_JSON) {
 			throw new \LogicException('Cannot transform a non-JSON search to SQL');
 		}
 
@@ -177,18 +182,11 @@ class Search extends Entity
 		$sql = $this->SQL($options);
 
 		$allowed_tables = $this->getProtectedTables();
-		$db = DB::getInstance();
+		$db = DB::getInstance()->getRestrictedConnection(['rules' => $allowed_tables, 'unicode_like' => true]);
 
 		try {
-			$db->toggleUnicodeLike(true);
-
-			// Lock database against changes
-			$db->setReadOnly(true);
-
-			$st = $db->protectSelect($allowed_tables, $sql);
+			$st = $db->prepare($sql);
 			$result = $db->execute($st);
-
-			$db->setReadOnly(false);
 
 			if (empty($options['no_cache'])) {
 				$this->_result = $result;
@@ -198,9 +196,6 @@ class Search extends Entity
 		}
 		catch (DB_Exception $e) {
 			throw new UserException('Erreur dans la requête : ' . $e->getMessage(), 0, $e);
-		}
-		finally {
-			$db->toggleUnicodeLike(false);
 		}
 	}
 
@@ -264,16 +259,11 @@ class Search extends Entity
 		$sql = 'SELECT COUNT(*) FROM (' . $sql . ')';
 
 		$allowed_tables = $this->getProtectedTables();
-		$db = DB::getInstance();
+		$db = DB::getInstance()->getRestrictedConnection(['rules' => $allowed_tables, 'unicode_like' => true]);
 
 		try {
-			$db->toggleUnicodeLike(true);
-
-			// Lock database against changes
-			$db->setReadOnly(true);
-			$st = $db->protectSelect($allowed_tables, $sql);
+			$st = $db->prepare($sql);
 			$r = $db->execute($st);
-			$db->setReadOnly(false);
 
 			$count = (int) $r->fetchArray(\SQLITE3_NUM)[0] ?? 0;
 			$r->finalize();
@@ -287,14 +277,15 @@ class Search extends Entity
 
 			throw new UserException('Erreur dans la requête : ' . $e->getMessage(), 0, $e);
 		}
-		finally {
-			$db->toggleUnicodeLike(false);
-		}
 	}
 
-	public function export(string $format, string $title = 'Recherche')
+	public function export(string $format, string $title = 'Recherche'): void
 	{
-		CSV::export($format, $title, $this->iterateResults(), $this->getHeader());
+		$header = $this->getHeader();
+
+		CSV::export($format, $title, $this->iterateResults(), $header,
+			fn(&$row) => $this->getAdvancedSearch()->formatExportRow($row, $header)
+		);
 	}
 
 	public function schema(): array
@@ -313,8 +304,9 @@ class Search extends Entity
 
 	public function getProtectedTables(): ?array
 	{
-		if ($this->type != self::TYPE_SQL || $this->target == self::TARGET_ALL) {
-			return null;
+		if ($this->target === self::TARGET_ALL
+			|| $this->type === self::TYPE_SQL_UNPROTECTED) {
+			return DB::DEFAULT_AUTHORIZER_RULES;
 		}
 
 		$list = $this->getAdvancedSearch()->tables();
@@ -322,6 +314,11 @@ class Search extends Entity
 
 		foreach ($list as $name) {
 			$tables[$name] = null;
+
+			if ($name === 'users') {
+				// Make sure we block access to private fields of users table
+				$tables[$name] = DB::DEFAULT_AUTHORIZER_RULES['users'];
+			}
 		}
 
 		return $tables;
@@ -329,11 +326,11 @@ class Search extends Entity
 
 	public function getGroups(): array
 	{
-		if ($this->type != self::TYPE_JSON) {
+		if ($this->type !== self::TYPE_JSON) {
 			throw new \LogicException('Only JSON searches can use this method');
 		}
 
-		return json_decode($this->content, true)['groups'];
+		return json_decode($this->content)->groups;
 	}
 
 	public function simple(string $query, array $options = []): self
@@ -359,7 +356,7 @@ class Search extends Entity
 		return true;
 	}
 
-	public function importForm(?array $source = null)
+	public function importForm(?array $source = null): void
 	{
 		$source ??= $_POST;
 
@@ -373,82 +370,127 @@ class Search extends Entity
 		parent::importForm($source);
 	}
 
-	public function populate(Session $session)
+	/**
+	 * Populate object from what was passed in query string / form (POST)
+	 * Return TRUE if no data was passed and the default was loaded instead
+	 * (in that case, the results shouldn't be loaded/displayed, only the search form).
+	 */
+	public function populate(Session $session): ?bool
 	{
-		$access_section = $this->target === self::TARGET_ACCOUNTING ? $session::SECTION_ACCOUNTING : $session::SECTION_USERS;
-		$session->requireAccess($access_section, Session::ACCESS_READ);
+		$as = $this->getAdvancedSearch();
+		$as->setSession($session);
+		$as->requireAccess();
 
-		$is_admin = $session->canAccess($access_section, Session::ACCESS_ADMIN);
-		$can_sql_unprotected = $session->canAccess(Session::SECTION_CONFIG, Session::ACCESS_ADMIN);
-
-		if ($access_section === $session::SECTION_USERS) {
-			// Only admins of user section can do custom SQL queries
-			// to protect access-restricted user fields from being read
-			$can_sql = $is_admin;
-		}
-		else {
-			// anyone can do custom SQL queries in accounting
-			$can_sql = true;
-		}
-
-		$text_query = trim($_GET['qt'] ?? '');
-		$sql_query = trim($_POST['sql'] ?? '');
-		$json_query = isset($_POST['q']) ? json_decode($_POST['q'], true) : null;
+		$type = Form::getPostString('type');
+		$content = Form::getPostString('content', true);
 		$default = false;
 
-		if ($sql_query !== '') {
-			// Only admins can run custom SQL queries, others can only run existing SQL queries
-			$session->requireAccess($access_section, $session::ACCESS_ADMIN);
-
-			if ($can_sql_unprotected && !empty($_POST['unprotected'])) {
-				$this->type = self::TYPE_SQL_UNPROTECTED;
+		if (isset($type, $content)) {
+			if ($type === self::TYPE_JSON) {
+				$content = json_decode($content);
 			}
-			else {
-				$this->type = self::TYPE_SQL;
-			}
-
-			$this->content = $sql_query;
 		}
-		elseif ($json_query !== null) {
-			$this->content = json_encode(['groups' => $json_query]);
-			$this->type = self::TYPE_JSON;
+		elseif ($content = Form::getPostString('sql')) {
+			$type = Form::getPostBool('unprotected') ? self::TYPE_SQL_UNPROTECTED : self::TYPE_SQL;
 		}
-		elseif ($text_query !== '') {
+		elseif ($content = Form::getPostString('q')) {
+			$type = self::TYPE_JSON;
+			$content = json_decode($content);
+			$content = (object) ['groups' => $content];
+		}
+		// Ephemeral simple text search
+		elseif ($text_query = Form::getQueryString('qt')) {
 			$options = [
-				'id_year' => $_GET['year'] ?? null,
-				'id_category' => $_GET['id_category'] ?? null,
+				'id_year'     => Form::getQueryInt('year'),
+				'id_category' => Form::getQueryInt('id_category'),
 			];
 
+			// If target AdvancedSearch wants to redirect before searching, eg.
+			// if this is a transaction ID (#1234)
 			if ($this->redirect($text_query, $options)) {
-				return;
+				return null;
 			}
 
+			// Create a simple search
 			$this->simple($text_query, $options);
 
+			// Redirect if there's only one result for this search
 			if ($this->redirectIfSingleResult()) {
-				return;
+				return null;
 			}
+
+			return false;
 		}
-		elseif (!isset($this->content)) {
-			$this->getAdvancedSearch()->setSession($session);
-			$this->content = json_encode($this->getAdvancedSearch()->defaults());
-			$this->type = self::TYPE_JSON;
+		elseif (isset($this->content, $this->type)) {
+			// Search exists, don't change it
+			return false;
+		}
+		// Default empty search
+		else {
+			$content = $this->getAdvancedSearch()->defaults();
+			$type = self::TYPE_JSON;
 			$default = true;
 		}
 
-		if (!empty($_POST['to_sql'])) {
+		// Validate that we have the right to do what we are doing
+		if ($type === self::TYPE_SQL_UNPROTECTED
+			&& !$as->isUnprotectedSQLAllowed()) {
+			throw new UserException('Vous n\'avez pas le droit d\'exécuter cette recherche');
+		}
+		elseif ($type === self::TYPE_SQL
+			&& !$as->isSQLAllowed()) {
+			throw new UserException('Vous n\'avez pas le droit d\'exécuter cette recherche');
+		}
+		elseif ($type === self::TYPE_JSON) {
+			$as->validate($content);
+
+			if ($as->hasRestrictedColumns($content->groups)) {
+				throw new \LogicException('Invalid groups query: trying to access a restricted column');
+			}
+
+			$content = json_encode($content);
+		}
+
+		$this->import(compact('type', 'content'));
+
+		if (Form::getPostBool('to_sql')
+			&& $as->isSQLAllowed()) {
 			$this->transformToSQL();
 		}
 
-		return compact('can_sql_unprotected', 'can_sql', 'is_admin', 'default');
+		return $default;
 	}
 
-	public function save(bool $selfcheck = true): bool
+	protected function beforeSelfCheck(): void
 	{
-		if ($this->isModified()) {
-			$this->set('updated', new \DateTime);
+		$this->set('updated', new \DateTime);
+	}
+
+	/**
+	 * Return TRUE if user shouldn't be able to change the search (eg. groups for JSON or query for SQL)
+	 */
+	public function isLocked(): bool
+	{
+		$as = $this->getAdvancedSearch();
+
+		// If SQL query and user cannot do write SQL queries, lock the search
+		if (in_array($this->type, [self::TYPE_SQL, self::TYPE_SQL_UNPROTECTED], true)
+			&& !$as->isSQLAllowed()) {
+			return true;
 		}
 
-		return parent::save($selfcheck);
+		// If user cannot write unprotected SQL queries
+		if ($this->type === self::TYPE_SQL_UNPROTECTED
+			&& !$as->isUnprotectedSQLAllowed()) {
+			return true;
+		}
+
+		// eg. for user search, search can be locked if it contains columns
+		// the user doesn't have access to
+		if ($this->type === self::TYPE_JSON) {
+			return $as->hasRestrictedColumns($this->getGroups());
+		}
+
+		return false;
 	}
 }

@@ -108,6 +108,7 @@ code,label,description,position,bookmark
 2812,"Agencements, aménagements de terrains",,Actif,
 2814,Constructions sur sol d'autrui,,Actif,
 2815,"Installations, matériel et outillage industriels",,Actif,
+2818,Autres immobilisations corporelles,,Actif,
 28181,"Installations, agencements, aménagements",,Actif,
 28182,Matériel de transport,,Actif,
 28183,"Matériel de bureau, informatique",,Actif,
@@ -323,7 +324,7 @@ code,label,description,position,bookmark
 6234,Cadeaux aux usagers,,Charge,
 6236,Catalogues et imprimés,,Charge,
 6237,Publications,,Charge,
-6238,"Divers (pourboires, dons courants)",,Charge,
+6238,"Divers (pourboires, dons courants)","Par exemple dons à des associations",Charge,Favori
 624,Transports de biens et transports collectifs du personnel,,Charge,
 6241,Transports sur achats,,Charge,
 6242,Transports sur ventes,,Charge,
@@ -332,14 +333,14 @@ code,label,description,position,bookmark
 6247,Transports collectifs du personnel,,Charge,
 6248,Transports divers,,Charge,
 625,"Déplacements, missions et réceptions","Billet de train, remboursement de frais kilométrique, etc.",Charge,Favori
-6251,Voyages et déplacements,"Seulement quand le déplacement n’a pas d’autres frais (restauration par exemple), sinon utiliser le 6256.",Charge,
+6251,Voyages et déplacements,"Seulement les frais de transport (billet de train, remboursement kilométrique, etc.)",Charge,
 6255,Frais de déménagement,,Charge,
-6256,Frais de missions,,Charge,
+6256,Frais de missions,"Frais de restaurant ou nourriture engagés par les salariés ou pour les réunions du CA.",Charge,
 6257,Frais de réceptions,Frais de nourriture ou d’hébergement de bénévoles ou d’invités de l’association à l’occasion d’événements par exemple.,Charge,Favori
 626,Frais postaux et de télécommunications,"Fournisseur d'accès à Internet, timbres, hébergeur du site web, etc.",Charge,Favori
 627,Services bancaires et assimilés,"Frais bancaires, sauf agios en cas de découvert, à saisir en 6616.",Charge,Favori
 628,Divers,,Charge,Favori
-6281,Cotisations professionnelles,,Charge,
+6281,Cotisations professionnelles,"Cotisation à un syndicat, une fédération, etc. Anciennement appelé cotisations liées à la vie statutaire (6586)",Charge,
 6284,Frais de recrutement du personnel,,Charge,
 629,"Rabais, remises et ristournes obtenus sur autres services extérieurs",,Charge,
 63,"Impôts, taxes et versements assimilés",,Charge,
@@ -399,7 +400,6 @@ code,label,description,position,bookmark
 6573,Apports ou affectations en numéraire,,Charge,
 658,Pénalités et autres charges,,Charge,Favori
 6582,"Pénalités, amendes fiscales et pénales",,Charge,
-6586,Cotisations (vie statutaire),,Charge,
 66,Charges financières,,Charge,
 661,Charges d'intérêts,,Charge,
 6611,Intérêts des emprunts et dettes,,Charge,
@@ -437,6 +437,7 @@ code,label,description,position,bookmark
 7073,Ventes de dons en nature,"Ventes d’objets donnés, sans être transformés (exemple : vêtements dans une ressourcerie).",Produit,
 708,Produits des activités annexes,,Produit,
 7081,Produits des services exploités dans l'intérêt du personnel,,Produit,
+7082,Commissions et courtages,"Par exemple commissions sur les ventes d'une bourse aux vélos",Produit,
 7083,Locations diverses,,Produit,
 7084,Mise à disposition de personnel facturée,"Par exemple via un groupement d’employeur, du portage salarial, etc.",Produit,Favori
 7085,Ports et frais accessoires facturés,,Produit,

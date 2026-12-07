@@ -8,7 +8,6 @@ use KD2\Graphics\Blob;
 use KD2\Office\ToText;
 use KD2\DB\EntityManager;
 
-use Paheko\Config;
 use Paheko\DB;
 use Paheko\Entity;
 use Paheko\Files\Conversion;
@@ -21,7 +20,6 @@ use Paheko\UserException;
 use Paheko\ValidationException;
 use Paheko\Users\Session;
 use Paheko\Utils;
-use Paheko\Entities\Web\Page;
 use Paheko\Web\Render\Render;
 use Paheko\Web\Cache as Web_Cache;
 use Paheko\Users\DynamicFields;
@@ -36,7 +34,6 @@ class File extends Entity
 	use FilePermissionsTrait;
 	use FileThumbnailTrait;
 	use FileVersionsTrait;
-	use FileSharingTrait;
 	use FileWOPITrait;
 
 	const TABLE = 'files';
@@ -70,9 +67,11 @@ class File extends Entity
 	protected ?string $mime = null;
 	protected ?int $size = null;
 	protected \DateTime $modified;
-	protected bool $image;
+	protected bool $image = false;
 	protected ?string $md5;
 	protected ?\DateTime $trash = null;
+
+	protected ?string $_delete_mode = null;
 
 	const TYPE_FILE = 1;
 	const TYPE_DIRECTORY = 2;
@@ -156,6 +155,7 @@ class File extends Entity
 		'image/svg+xml',
 		'text/plain',
 		'text/html',
+		'text/markdown',
 	];
 
 	const FORBIDDEN_CHARACTERS = [
@@ -177,26 +177,30 @@ class File extends Entity
 		$this->assert(trim($this->name) !== '', 'Le nom de fichier ne peut rester vide');
 		$this->assert(strlen($this->path), 'Le chemin ne peut rester vide');
 		$this->assert(null === $this->parent || strlen($this->parent), 'Le chemin ne peut rester vide');
-		$this->assert(false === strpos($this->path, '//'));
-		$this->assert(null === $this->parent || false === strpos($this->parent, '//'));
+		$this->assert(false === strpos($this->path, '//'), 'Chemin invalide');
+		$this->assert(null === $this->parent || false === strpos($this->parent, '//'), 'Chemin parent invalide');
 	}
 
-	public function save(bool $selfcheck = true): bool
+	protected function beforeSave(array $modified): void
 	{
 		if ($this->parent) {
 			Files::ensureDirectoryExists($this->parent);
 		}
+	}
 
+	protected function beforeSelfCheck(): void
+	{
 		if (!isset($this->hash_id)) {
 			$this->set('hash_id', Utils::random_string(12));
 		}
+	}
 
-		$ok = parent::save();
-
+	protected function afterSave(array $modified): void
+	{
 		$context = $this->context();
 
 		// Link file to transaction/user
-		if ($ok && $this->type === self::TYPE_FILE && in_array($context, [self::CONTEXT_USER, self::CONTEXT_TRANSACTION])) {
+		if ($this->type === self::TYPE_FILE && in_array($context, [self::CONTEXT_USER, self::CONTEXT_TRANSACTION])) {
 			// Only insert if ID exists in table
 			$db = DB::getInstance();
 
@@ -205,12 +209,12 @@ class File extends Entity
 				$field = Utils::basename($this->parent);
 
 				if (!$id || !$field) {
-					return $ok;
+					return;
 				}
 
 				// The field does not exist anymore, don't link
 				if (!DynamicFields::get($field)) {
-					return $ok;
+					return;
 				}
 
 				$sql = sprintf('INSERT OR IGNORE INTO %s_files (id_file, id_user, field) SELECT %d, %d, %s FROM %1$s WHERE id = %3$d;',
@@ -224,7 +228,7 @@ class File extends Entity
 				$id = (int)Utils::basename($this->parent);
 
 				if (!$id) {
-					return $ok;
+					return;
 				}
 
 				$sql = sprintf('INSERT OR IGNORE INTO %s_files (id_file, id_transaction) SELECT %d, %d FROM %1$s WHERE id = %3$d;',
@@ -236,8 +240,6 @@ class File extends Entity
 
 			$db->exec($sql);
 		}
-
-		return $ok;
 	}
 
 	public function context(): string
@@ -392,11 +394,10 @@ class File extends Entity
 			$v->rename(self::CONTEXT_TRASH . '/' . $hash . '/' . $v->path);
 		}
 
+		$this->saveOnly(['trash']);
+
 		// ->rename() will ->save()
 		$this->rename(self::CONTEXT_TRASH . '/' . $hash . '/' . $this->path);
-
-		// Just to make sure ;)
-		$this->save();
 
 		Plugins::fire('file.trash', false, ['file' => $this]);
 
@@ -454,28 +455,28 @@ class File extends Entity
 	 */
 	public function deleteSafe(): bool
 	{
+		$this->_delete_mode ??= 'safe';
 		$this->deleteCache();
-		return parent::delete();
+		$r = parent::delete();
+		$this->_delete_mode = null;
+
+		return $r;
 	}
 
-	public function delete(): bool
+	protected function beforeDelete(): void
 	{
 		Files::assertStorageIsUnlocked();
 
 		$db = DB::getInstance();
-		$db->begin();
 
 		// Delete actual file content
 		$ok = Files::callStorage('delete', $this);
 
 		// Also delete sub-directories and files, if the storage backend is not able to do it
 		// (eg. object storage)
-		if (!$ok && $this->type == self::TYPE_DIRECTORY) {
+		if (!$ok && $this->type === self::TYPE_DIRECTORY) {
 			foreach (Files::list($this->path) as $file) {
-				if (!$file->delete()) {
-					$db->rollback();
-					return false;
-				}
+				$file->delete();
 			}
 		}
 		elseif (!$ok) {
@@ -485,19 +486,20 @@ class File extends Entity
 		Plugins::fire('file.delete', false, ['file' => $this]);
 
 		$this->deleteCache();
-		$this->deleteVersions();
 
-		if (!$this->isDir()) {
-			Log::add(Log::DELETE, ['entity' => self::class, 'path' => $this->path]);
+		if (!$this->isVersion() && $this->_delete_mode === null) {
+			$this->deleteVersions();
 		}
 
-		$r = parent::delete();
-
-		$db->commit();
-
-		return $r;
+		if (!$this->isVersion() && !$this->isDir()) {
+			if ($this->_delete_mode === 'overwrite') {
+				Log::add(Log::EDIT, ['entity' => self::class, 'path' => $this->path, 'details' => 'le fichier a été remplacé']);
+			}
+			elseif (!$this->_delete_mode) {
+				Log::add(Log::DELETE, ['entity' => self::class, 'path' => $this->path]);
+			}
+		}
 	}
-
 
 	/**
 	 * Copy the current file to a new location
@@ -565,10 +567,6 @@ class File extends Entity
 		self::validatePath($new_path);
 		self::validateFileName($name);
 
-		if ($session !== null) {
-			self::validateCanHTML($name, $new_path, $session);
-		}
-
 		if ($new_path == $this->path) {
 			throw new UserException(sprintf('Impossible de renommer "%s" lui-même', $this->path));
 		}
@@ -614,6 +612,7 @@ class File extends Entity
 		if ($is_dir) {
 			foreach ($list as $file) {
 				$file->set('trash', $this->trash);
+				$file->saveOnly(['trash']);
 				$file->move($new_path . trim(substr($file->parent, strlen($old->path)), '/'), $session);
 			}
 		}
@@ -635,6 +634,7 @@ class File extends Entity
 			}
 			else {
 				// Overwrite existing file
+				$this->_delete_mode = 'overwrite';
 				$exists->deleteSafe();
 			}
 
@@ -664,8 +664,6 @@ class File extends Entity
 	 * Store contents in file, either from a local path, from a binary string or from a pointer
 	 *
 	 * @param  array $source [path, content or pointer]
-	 * @param  string $source_content
-	 * @param  bool   $index_search Set to FALSE if you don't want the document to be indexed in the file search
 	 * @return self
 	 */
 	public function store(array $source): self
@@ -675,7 +673,7 @@ class File extends Entity
 		}
 
 		if ($this->type == self::TYPE_DIRECTORY) {
-			throw new \LogicException('Cannot store a directory');
+			throw new \LogicException('Cannot store a directory', 429);
 		}
 
 		if (!isset($source['path']) && !isset($source['content']) && !isset($source['pointer'])) {
@@ -692,15 +690,19 @@ class File extends Entity
 		$pointer = $source['pointer'] ?? null;
 		$new = !$this->exists();
 
+		$finfo = \finfo_open(\FILEINFO_MIME_TYPE);
+
 		if ($path) {
 			$this->set('size', filesize($path));
 			Files::checkQuota($this->size);
 			$this->set('md5', md5_file($path));
+			$this->set('mime', finfo_file($finfo, $path));
 		}
 		elseif (null !== $content) {
 			$this->set('size', strlen($content));
 			Files::checkQuota($this->size);
 			$this->set('md5', md5($content));
+			$this->set('mime', finfo_buffer($finfo, $content));
 		}
 		elseif ($pointer) {
 			// See https://github.com/php/php-src/issues/9441
@@ -720,15 +722,23 @@ class File extends Entity
 			Files::checkQuota($this->size);
 
 			$this->rehash($pointer);
+			$this->set('mime', mime_content_type($pointer));
 		}
+
+		// Force empty files as text/plain
+		if ($this->mime === 'application/x-empty' && !$this->size) {
+			$this->set('mime', 'text/plain');
+		}
+		$this->set('image', in_array($this->mime, self::IMAGE_TYPES));
 
 		// File hasn't changed
 		if (!$new && !$this->isModified('md5')) {
 			return $this;
 		}
 
-		// Check that it's a real image
-		if ($this->image) {
+		$blob = null;
+
+		if ($this->mime === 'text/html' || $this->image) {
 			if ($path) {
 				$blob = file_get_contents($path, false, null, 0, 1000);
 			}
@@ -739,6 +749,16 @@ class File extends Entity
 			else {
 				$blob = substr($content, 0, 1000);
 			}
+		}
+
+		// In some cases, text files containing HTML may be recognized as HTML
+		// Make sure a HTML files start with a HTML character
+		if ($this->mime === 'text/html'
+			&& substr(ltrim($blob), 0, 1) !== '<') {
+			$this->set('mime', 'text/plain');
+		}
+		// Check that it's a real image
+		if ($this->image) {
 
 			if ($size = Blob::getSize($blob)) {
 				// This is to avoid pixel flood attacks
@@ -810,7 +830,7 @@ class File extends Entity
 			$db->commit();
 
 			// Index regular files, not directories
-			if ($this->type == self::TYPE_FILE) {
+			if ($this->type === self::TYPE_FILE) {
 				$this->indexForSearch($content);
 			}
 
@@ -830,24 +850,27 @@ class File extends Entity
 		}
 	}
 
-	public function indexForSearch(?string $content = null, ?string $title = null, ?string $forced_mime = null): void
+	public function indexForSearch(?string $content = null): void
 	{
-		$mime = $forced_mime ?? $this->mime;
-		$ext = $this->extension();
-
-		if ($this->isDir() && (!$mime || !$content)) {
+		if ($this->isDir()) {
 			return;
 		}
 
+		$ext = $this->extension();
+
 		// Store content in search table
-		if (substr($mime, 0, 5) == 'text/') {
+		if ($this->mime
+			&& substr($this->mime, 0, 5) === 'text/') {
 			$content ??= $this->fetch();
 
-			if ($mime === 'text/html' || $mime == 'text/xml') {
+			// Remove XML/HTML tags
+			if ($this->mime === 'text/html'
+				|| $this->mime == 'text/xml') {
 				$content = html_entity_decode(strip_tags($content),  ENT_QUOTES | ENT_SUBSTITUTE | ENT_HTML401);
 			}
 		}
-		elseif ($ext && Conversion::canConvertToText($ext)) {
+		elseif ($ext
+			&& Conversion::canConvertToText($ext)) {
 			$content = Conversion::fileToText($this, $content);
 		}
 		else {
@@ -855,22 +878,25 @@ class File extends Entity
 		}
 
 		// Only index valid UTF-8
-		if (isset($content) && preg_match('//u', $content)) {
-			// Truncate text at 500KB
-			$content = substr(trim($content), 0, 500*1024);
-		}
-		else {
+		if (null !== $content
+			&& !preg_match('//u', $content)) {
 			$content = null;
 		}
 
-		if (null === $content && null === $title) {
-			// This is already the same as what has been inserted by SQLite
+		if (null === $content) {
+			// This is already the same as what has been inserted by SQLite (path)
 			return;
 		}
 
+		$content = trim($content);
+		$content = preg_replace('/\s{2,}/', ' ', $content);
+
+		// Truncate text at 500KB
+		$content = substr(trim($content), 0, 500*1024);
+
 		$db = DB::getInstance();
-		$db->preparedQuery('REPLACE INTO files_search (docid, path, title, content) VALUES (?, ?, ?, ?);',
-			$this->id(), $this->path, $title ?? $this->name, $content);
+		$db->preparedQuery('REPLACE INTO files_search (docid, parent, name, content) VALUES (?, ?, ?, ?);',
+			$this->id(), $this->parent, $this->name, $content);
 	}
 
 	/**
@@ -997,6 +1023,18 @@ class File extends Entity
 	public function canEditInShare(): bool
 	{
 		return $this->editorType() === 'wopi';
+	}
+
+	public function isShared(): bool
+	{
+		if (!$this->exists()) {
+			return false;
+		}
+
+		return (bool) DB::getInstance()->firstColumn('SELECT 1 FROM files_shares
+			WHERE id_file = ? AND (expiry IS NULL OR expiry > ?) LIMIT 1;',
+			$this->id,
+			new \DateTime);
 	}
 
 	public function getPreviewURL(): string
@@ -1129,7 +1167,8 @@ class File extends Entity
 
 		$this->_serve(null, $download);
 
-		if (($path = $this->getLocalFilePath()) && in_array($this->context(), [self::CONTEXT_WEB, self::CONTEXT_CONFIG])) {
+		if (($path = $this->getLocalFilePath())
+			&& $this->isPublic()) {
 			Web_Cache::link($this->uri(), $path);
 		}
 	}
@@ -1141,12 +1180,19 @@ class File extends Entity
 		Utils::HTTPCache($this->etag(), $this->modified->getTimestamp(), 24*3600, $is_versioned_url);
 		header('X-Powered-By: Paheko/PHP');
 
-		// Security: disable running scripts from SVG images and HTML documents
-		if (strpos($this->mime, 'svg') !== false
-			|| stripos($this->name, '.svg') !== false
-			|| strpos($this->mime, 'html') !== false
-			|| stripos($this->name, '.htm') !== false) {
-			header('Content-Security-Policy: script-src ;');
+		// Security: disable running scripts from SVG, HTML, XSL and XML
+		if (false !== strpos($this->mime, 'html')
+			|| false !== strpos($this->mime, 'xml')
+			|| false !== strpos($this->mime, 'svg')
+			|| false !== stripos($this->name, '.svg')
+			|| false !== stripos($this->name, '.htm')
+			|| false !== stripos($this->name, '.xhtm')
+			|| false !== stripos($this->name, '.xsl')
+			|| false !== stripos($this->name, '.xml')) {
+			header('Content-Security-Policy: default-src \'none\' ; frame-ancestors \'self\'; base-uri \'none\'; sandbox');
+			header('X-Content-Type-Options: nosniff');
+			header('Referrer-Policy: no-referrer');
+			header('X-Frame-Options: SAMEORIGIN');
 		}
 
 		if (null === $path) {
@@ -1252,25 +1298,6 @@ class File extends Entity
 	public function pathHash(): string
 	{
 		return sha1($this->path);
-	}
-
-	public function isPublic(): bool
-	{
-		$context = $this->context();
-
-		if ($context == self::CONTEXT_MODULES || $context == self::CONTEXT_WEB) {
-			return true;
-		}
-
-		if ($context == self::CONTEXT_CONFIG) {
-			$file = array_search($this->path, Config::FILES);
-
-			if ($file && in_array($file, Config::FILES_PUBLIC)) {
-				return true;
-			}
-		}
-
-		return false;
 	}
 
 	public function path_uri(): string
@@ -1396,35 +1423,6 @@ class File extends Entity
 		return [$context, $ref ?: null, $name];
 	}
 
-	/**
-	 * Only admins can create or rename files to .html / .js
-	 * This is to avoid XSS attacks from a non-admin user
-	 */
-	static public function validateCanHTML(string $name, string $path, ?Session $session = null): void
-	{
-		// If no session was given, the file creation / rename comes from a plugin
-		// probably, so it's always allowed to create HTML
-		if (null === $session) {
-			return;
-		}
-
-		if (!preg_match('/\.(?:htm|js|xhtm)/', $name)) {
-			return;
-		}
-
-		// Web module allows web admin to create HTML files
-		if (0 === strpos($path, self::CONTEXT_MODULES . '/web')
-			&& $session->canAccess($session::SECTION_WEB, $session::ACCESS_ADMIN)) {
-			return;
-		}
-
-		if ($session->canAccess($session::SECTION_CONFIG, $session::ACCESS_ADMIN)) {
-			return;
-		}
-
-		throw new ValidationException('Seuls les administrateurs peuvent créer des fichiers de ce type.');
-	}
-
 	public function renderFormat(): ?string
 	{
 		if (substr($this->name, -6) == '.skriv') {
@@ -1433,7 +1431,7 @@ class File extends Entity
 		elseif (substr($this->name, -3) == '.md') {
 			$format = Render::FORMAT_MARKDOWN;
 		}
-		elseif ($this->mime && substr($this->mime, 0, 5) == 'text/' && $this->mime != 'text/html') {
+		elseif ($this->mime && substr($this->mime, 0, 5) == 'text/' && $this->mime !== 'text/html' && !strpos($this->name, '.html')) {
 			$format = 'text';
 		}
 		else {

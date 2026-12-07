@@ -30,7 +30,7 @@ $reports = [
 	'Bilan'               => 'acc/reports/balance_sheet.php?year=' . $year->id(),
 ];
 
-$pdf = Utils::canDoPDF();
+$pdf = PDF::isSupported();
 $files = [
 	'Fichiers joints aux écritures' => [
 		'url'     => ADMIN_URL . 'acc/years/download.php?year=' . $year->id(),

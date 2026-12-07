@@ -2,6 +2,13 @@
 	<?php $diff_only = $user->exists() && $user->isModified(); ?>
 	<h3 class="ruler">{$user->name()}</h3>
 
+	{if !$user->exists() && ($dup_id = $user->checkDuplicate())}
+	<p class="alert block">
+		Attention&nbsp;: un membre existe déjà avec le même nom.
+		{linkbutton href="!users/details.php?id=%d"|args:$dup_id label="Voir la fiche du membre existant" target="_dialog" shape="user"}
+	</p>
+	{/if}
+
 	<dl class="describe">
 		{if $user->exists() && $user->isModified()}
 			{foreach from=$user->diff() key="key" item="diff"}

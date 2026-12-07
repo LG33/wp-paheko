@@ -38,6 +38,7 @@ class Log
 	const LOGIN_FAIL_OTP = 7;
 	const OTP_CHANGED = 8;
 	const OTP_RECOVERY_USED = 9;
+	const LOGIN_REMEMBER_ME = 101;
 
 	const CREATE = 10;
 	const DELETE = 11;
@@ -54,6 +55,7 @@ class Log
 		self::LOGIN_FAIL_OTP => 'Code TOTP invalide',
 		self::OTP_CHANGED => 'Modification de la double authentification TOTP',
 		self::OTP_RECOVERY_USED => 'Utilisation d\'un code de secours',
+		self::LOGIN_REMEMBER_ME => 'Nouvelle session (fonction "Rester connecté⋅e")',
 
 		self::CREATE => 'Création',
 		self::DELETE => 'Suppression',
@@ -69,7 +71,7 @@ class Log
 			$details['entity'] = str_replace('Paheko\Entities\\', '', $details['entity']);
 		}
 
-		$ip = Utils::getIP();
+		$ip = Utils::getEncryptedIP();
 
 		// Log to text file
 		if (AUDIT_LOG_FILE) {
@@ -101,7 +103,8 @@ class Log
 			return;
 		}
 
-		if ($type != self::LOGIN_FAIL) {
+		if ($type !== self::LOGIN_FAIL
+			&& $type !== self::LOGIN_FAIL_OTP) {
 			$keep = Config::getInstance()->log_retention;
 
 			// Don't log anything
@@ -128,14 +131,24 @@ class Log
 
 		$days_delete = $config->log_retention;
 
+		$except = [
+			self::LOGIN_RECOVER,
+			self::LOGIN_FAIL,
+			self::LOGIN_FAIL_OTP,
+		];
+
 		// Delete old logs according to configuration
 		$db->exec(sprintf('DELETE FROM logs
-			WHERE type != %d AND type != %d AND created < datetime(\'now\', \'-%d days\');',
-			self::LOGIN_FAIL, self::LOGIN_RECOVER, $days_delete));
+			WHERE %s AND created < datetime(\'now\', \'localtime\', \'-%d days\');',
+			$db->where('type', 'NOT IN', $except),
+			$days_delete
+		));
 
 		// Delete failed login attempts and reminders after 30 days
-		$db->exec(sprintf('DELETE FROM logs WHERE type = %d OR type = %d AND created < datetime(\'now\', \'-%d days\');',
-			self::LOGIN_FAIL, self::LOGIN_RECOVER, 30));
+		$db->exec(sprintf('DELETE FROM logs WHERE %s AND created < datetime(\'now\', \'localtime\', \'-%d days\');',
+			$db->where('type', 'IN', $except),
+			30
+		));
 	}
 
 	/**
@@ -144,10 +157,10 @@ class Log
 	 */
 	static public function isLocked(): int
 	{
-		$ip = Utils::getIP();
+		$ip = Utils::getEncryptedIP();
 
 		// is IP locked out?
-		$sql = sprintf('SELECT COUNT(*) FROM logs WHERE type = ? AND ip_address = ? AND created > datetime(\'now\', \'-%d seconds\');', self::LOCKOUT_DELAY);
+		$sql = sprintf('SELECT COUNT(*) FROM logs WHERE type = ? AND ip_address = ? AND created > datetime(\'now\', \'localtime\', \'-%d seconds\');', self::LOCKOUT_DELAY);
 		$count = DB::getInstance()->firstColumn($sql, self::LOGIN_FAIL, $ip);
 
 		if ($count >= self::LOCKOUT_ATTEMPTS) {
@@ -166,10 +179,10 @@ class Log
 	 */
 	static public function isOTPLocked(): bool
 	{
-		$ip = Utils::getIP();
+		$ip = Utils::getEncryptedIP();
 
 		// is IP locked out?
-		$sql = sprintf('SELECT COUNT(*) FROM logs WHERE type = ? AND ip_address = ? AND created > datetime(\'now\', \'-%d seconds\');', self::LOCKOUT_DELAY);
+		$sql = sprintf('SELECT COUNT(*) FROM logs WHERE type = ? AND ip_address = ? AND created > datetime(\'now\', \'localtime\', \'-%d seconds\');', self::LOCKOUT_DELAY);
 		$count = DB::getInstance()->firstColumn($sql, self::LOGIN_FAIL_OTP, $ip);
 
 		return $count >= self::OTP_LOCKOUT_ATTEMPTS;
@@ -180,10 +193,10 @@ class Log
 	 */
 	static public function isPasswordRecoveryLocked(): bool
 	{
-		$ip = Utils::getIP();
+		$ip = Utils::getEncryptedIP();
 
 		// is IP locked out?
-		$sql = sprintf('SELECT COUNT(*) FROM logs WHERE type = ? AND ip_address = ? AND created > datetime(\'now\', \'-%d seconds\');', self::LOCKOUT_DELAY);
+		$sql = sprintf('SELECT COUNT(*) FROM logs WHERE type = ? AND ip_address = ? AND created > datetime(\'now\', \'localtime\', \'-%d seconds\');', self::LOCKOUT_DELAY);
 		$count = DB::getInstance()->firstColumn($sql, self::LOGIN_RECOVER, $ip);
 
 		return $count >= self::PASSWORD_LOCKOUT_ATTEMPTS;
@@ -254,6 +267,10 @@ class Log
 				}
 				elseif ($row->details->entity === 'Files\\File') {
 					$row->entity_name = 'fichier ' . ($row->details->path ?? '(?)');
+
+					if (isset($row->details->details)) {
+						$row->entity_name .= sprintf(' (%s)', $row->details->details);
+					}
 				}
 
 				$const = 'Paheko\Entities\\' . $row->details->entity . '::PRIVATE_URL';

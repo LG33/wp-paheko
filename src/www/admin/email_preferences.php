@@ -8,7 +8,7 @@ const LOGIN_PROCESS = true;
 require_once __DIR__ . '/_inc.php';
 
 if (empty($_GET['h'])) {
-	throw new UserException('Identifiant e-mail non fourni');
+	throw new UserException('Identifiant e-mail non fourni', 404);
 }
 
 $hash = $_GET['h'];
@@ -18,6 +18,10 @@ $optout_context = isset($_GET['c']) ? intval($_GET['c']) : null;
 // as this may concern an address that is not part of users (eg. {{:mail}} function in Brindille)
 $email = Emails::getEmailFromQueryStringValue($hash, true);
 $csrf_key = 'email_preferences';
+
+if (!$email) {
+	throw new UserException('Adresse de désinscription invalide', 400);
+}
 
 // Verify e-mail address, and then display preferences to allow the user to change them
 if (isset($_GET['y']) && $_GET['y'] !== 'ok') {
@@ -40,6 +44,15 @@ $form->runIf(isset($_GET['v'], $_GET['e']), function () use ($email) {
 $verified = !empty($_GET['y']);
 $address_required = false;
 
+if ($optout_context && !isset($_GET['saved'])) {
+	try {
+		$email->setOptout($optout_context);
+	}
+	catch (\InvalidArgumentException $e) {
+		throw new UserException('Invalid optout request', 400);
+	}
+}
+
 // Save preferences
 $form->runIf('save', function () use ($email, $hash, &$address_required) {
 	$r = $email->savePreferencesFromUserForm($_POST);
@@ -52,16 +65,8 @@ $form->runIf('save', function () use ($email, $hash, &$address_required) {
 	Utils::redirect(sprintf('!email_preferences.php?%s&h=%s', $r, $hash));
 }, $csrf_key);
 
-if ($optout_context && !isset($_GET['saved'])) {
-	try {
-		$email->setOptout($optout_context);
-	}
-	catch (\InvalidArgumentException $e) {
-		throw new UserException('Invalid optout request', 400);
-	}
-}
-
 $form_url = '?h=' . $hash;
+$form_url .= '&c=' . $optout_context;
 
 $tpl->assign(compact('email', 'csrf_key', 'optout_context', 'verified', 'form_url', 'address_required'));
 

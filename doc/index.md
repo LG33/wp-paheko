@@ -70,7 +70,7 @@ fetch('/paheko/juvlist?'+(+(new Date))).then((r) => {
 		let selected;
 
 		list.forEach((file) => {
-			var v = file.name.match(/^paheko-(\d+\.\d+\.\d+(?:\.\d+)?)\.(deb|exe|tar\.gz)$/);
+			var v = file.name.match(/^paheko-(\d+\.\d+\.\d+(?:\.\d+)?)\.(deb|exe|zip)$/);
 
 			if (!v || v[1].match(/-(alpha|rc|beta)/)) {
 				return;
@@ -83,7 +83,7 @@ fetch('/paheko/juvlist?'+(+(new Date))).then((r) => {
 			if (!last.hasOwnProperty(file.type) || isNewerVersion(last[file.type].version, file.version)) {
 				last[file.type] = file;
 
-				if (file.type == 'tar.gz') {
+				if (file.type == 'zip') {
 					selected = file;
 				}
 			}
@@ -98,7 +98,7 @@ fetch('/paheko/juvlist?'+(+(new Date))).then((r) => {
 			time = Math.round(days / 30.5) + ' mois';
 		}
 
-		document.querySelector('#news').innerHTML = `<li class="last"><strong>Dernière version : ${last['tar.gz'].version}</strong></li>
+		document.querySelector('#news').innerHTML = `<li class="last"><strong>Dernière version : ${last['zip'].version}</strong></li>
 			<li class="last"><em>il y a ${time}</em></li>` + document.querySelector('#news').innerHTML;
 
 		var links = `<div id="download">
@@ -106,13 +106,13 @@ fetch('/paheko/juvlist?'+(+(new Date))).then((r) => {
 
 			<nav>`;
 
-		if ('tar.gz' in last) {
+		if ('zip' in last) {
 			links += `
 			<div>
 
-				<h3><a href="$ROOT/uv/${last['tar.gz'].name}"><img src="data:image/svg+xml;base64,PHN2ZwogIHhtbG5zPSJodHRwOi8vd3d3LnczLm9yZy8yMDAwL3N2ZyIKICB3aWR0aD0iMjQiCiAgaGVpZ2h0PSIyNCIKICB2aWV3Qm94PSIwIDAgMjQgMjQiCiAgZmlsbD0ibm9uZSIKICBzdHJva2U9ImN1cnJlbnRDb2xvciIKICBzdHJva2Utd2lkdGg9IjIiCiAgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIgogIHN0cm9rZS1saW5lam9pbj0icm91bmQiCj4KICA8cmVjdCB4PSIyIiB5PSIyIiB3aWR0aD0iMjAiIGhlaWdodD0iOCIgcng9IjIiIHJ5PSIyIiAvPgogIDxyZWN0IHg9IjIiIHk9IjE0IiB3aWR0aD0iMjAiIGhlaWdodD0iOCIgcng9IjIiIHJ5PSIyIiAvPgogIDxsaW5lIHgxPSI2IiB5MT0iNiIgeDI9IjYuMDEiIHkyPSI2IiAvPgogIDxsaW5lIHgxPSI2IiB5MT0iMTgiIHgyPSI2LjAxIiB5Mj0iMTgiIC8+Cjwvc3ZnPgo=" alt="" /><span>Serveur</span></a></h3>
+				<h3><a href="$ROOT/uv/${last['zip'].name}"><img src="data:image/svg+xml;base64,PHN2ZwogIHhtbG5zPSJodHRwOi8vd3d3LnczLm9yZy8yMDAwL3N2ZyIKICB3aWR0aD0iMjQiCiAgaGVpZ2h0PSIyNCIKICB2aWV3Qm94PSIwIDAgMjQgMjQiCiAgZmlsbD0ibm9uZSIKICBzdHJva2U9ImN1cnJlbnRDb2xvciIKICBzdHJva2Utd2lkdGg9IjIiCiAgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIgogIHN0cm9rZS1saW5lam9pbj0icm91bmQiCj4KICA8cmVjdCB4PSIyIiB5PSIyIiB3aWR0aD0iMjAiIGhlaWdodD0iOCIgcng9IjIiIHJ5PSIyIiAvPgogIDxyZWN0IHg9IjIiIHk9IjE0IiB3aWR0aD0iMjAiIGhlaWdodD0iOCIgcng9IjIiIHJ5PSIyIiAvPgogIDxsaW5lIHgxPSI2IiB5MT0iNiIgeDI9IjYuMDEiIHkyPSI2IiAvPgogIDxsaW5lIHgxPSI2IiB5MT0iMTgiIHgyPSI2LjAxIiB5Mj0iMTgiIC8+Cjwvc3ZnPgo=" alt="" /><span>Serveur</span></a></h3>
 				<p>pour auto-hébergement<br />
-					<em>(.tar.gz, ${last['tar.gz'].human_size})</em><br />
+					<em>(.zip, ${last['zip'].human_size})</em><br />
 					<small><a href="$ROOT/wiki/?name=Installation">Guides d'installation</a></small>
 				</p>
 

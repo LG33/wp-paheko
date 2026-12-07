@@ -172,6 +172,7 @@ class DynamicField extends Entity
 		'select',
 		'url',
 		'email',
+		'datalist',
 	];
 
 	const SQL_CONSTRAINTS = [
@@ -185,6 +186,7 @@ class DynamicField extends Entity
 	const SYSTEM_FIELDS = [
 		'id'                 => '?int',
 		'id_category'        => 'int',
+		'has_password'       => 'bool',
 		'pgp_key'            => '?string',
 		'otp_secret'         => '?string',
 		'otp_recovery_codes' => '?array',
@@ -200,12 +202,35 @@ class DynamicField extends Entity
 		'id_category INTEGER NOT NULL REFERENCES users_categories(id),',
 		'date_login TEXT NULL CHECK (date_login IS NULL OR datetime(date_login) = date_login),',
 		'date_updated TEXT NULL CHECK (date_updated IS NULL OR datetime(date_updated) = date_updated),',
+		'has_password INTEGER NOT NULL DEFAULT 0,',
 		'otp_secret TEXT NULL,',
 		'otp_recovery_codes TEXT NULL,',
 		'pgp_key TEXT NULL,',
 		'id_parent INTEGER NULL REFERENCES users(id) ON DELETE SET NULL CHECK (id_parent IS NULL OR is_parent = 0),',
 		'is_parent INTEGER NOT NULL DEFAULT 0,',
 		'preferences TEXT NULL,'
+	];
+
+	/**
+	 * These fields shouldn't be seen outside of specific functions
+	 */
+	const SECRET_FIELDS = [
+		'password',
+		'otp_secret',
+		'otp_recovery_codes',
+		'pgp_key',
+	];
+
+	/**
+	 * These fields shouldn't be modified directly by the user using importForm
+	 */
+	const PRIVATE_FIELDS = [
+		'id_category',
+		'is_parent',
+		'preferences',
+		'date_login',
+		'date_updated',
+		'has_password',
 	];
 
 	public function sql_type(): string
@@ -217,7 +242,7 @@ class DynamicField extends Entity
 		return self::SQL_TYPES[$this->type];
 	}
 
-	public function delete(): bool
+	protected function beforeDelete(): void
 	{
 		if (!$this->canDelete()) {
 			throw new ValidationException('Ce champ est utilisé en interne, il n\'est pas possible de le supprimer');
@@ -235,7 +260,7 @@ class DynamicField extends Entity
 			}
 		}
 
-		if ($this->type == 'file') {
+		if ($this->type === 'file') {
 			// Delete all linked files
 			$glob = sprintf('%s/*/%s', File::CONTEXT_USER, $this->name);
 
@@ -245,8 +270,6 @@ class DynamicField extends Entity
 
 			DB::getInstance()->preparedQuery('DELETE FROM users_files WHERE field = ?;', $this->name);
 		}
-
-		return parent::delete();
 	}
 
 	public function canSetDefaultValue(): bool
@@ -373,8 +396,27 @@ class DynamicField extends Entity
 		if ($this->type === 'virtual') {
 			$this->assert(null !== $this->sql && strlen(trim($this->sql)), 'Le code SQL est manquant');
 
+			// Make sure we cannot do multiple requests or other weird stuff
+			$this->assert(!preg_match('/;|\b(?:SELECT|CREATE|DROP|INSERT|DELETE|PRAGMA|ALTER|COMMIT|BEGIN|VACUUM|REPLACE|ATTACH)\b/i', $this->sql, $match), 'Code SQL invalide : ' . ($match[0] ?? ''));
+
 			try {
-				$db->protectSelect(['users' => []], sprintf('SELECT (%s) FROM users;', $this->sql));
+				$db = DB::getInstance()->getRestrictedConnection(['rules' => ['users' => null, 'temp.' => []], 'ignore_is_deny' => true]);
+				$st = $db->prepare(sprintf('SELECT (%s) FROM users;', $this->sql));
+
+				if (!$st->readOnly()) {
+					throw new \LogicException('The statement is not read-only: ' . $this->sql);
+				}
+
+				$st->execute();
+
+				$view_name = 'tmp_users_' . bin2hex(random_bytes(10));
+
+				// Really try to create a view, as some errors may happen when we create the view
+				// (eg. "parameters are not allowed in views" is the field contains $name or :name)
+				$db->exec(DynamicFields::getInstance()->getViewStatement(User::TABLE, $view_name, true));
+
+				// Just to be super-sure
+				$db->firstColumn(sprintf('SELECT * FROM %s;', $view_name));
 			}
 			catch (\KD2\DB\DB_Exception $e) {
 				throw new ValidationException('Le code SQL du champ calculé est invalide: ' . $e->getMessage(), 0, $e);
@@ -398,17 +440,9 @@ class DynamicField extends Entity
 		}
 	}
 
-	public function importForm(?array $source = null)
+	public function importForm(?array $source = null): void
 	{
 		$source ??= $_POST;
-
-		if (isset($source['required']) || isset($source['required_present'])) {
-			$source['required'] = !empty($source['required']);
-		}
-
-		if (isset($source['list_table']) || isset($source['list_table_present'])) {
-			$source['list_table'] = !empty($source['list_table']);
-		}
 
 		if ($this->isNumber()) {
 			if (isset($source['type']) || isset($source['type_present'])) {
@@ -416,7 +450,7 @@ class DynamicField extends Entity
 			}
 		}
 
-		return parent::importForm($source);
+		parent::importForm($source);
 	}
 
 	public function getRealType(): ?string
@@ -444,25 +478,8 @@ class DynamicField extends Entity
 		}
 
 		switch ($this->type) {
-			case 'multiple':
-				// Useful for search results, if a value is not a number
-				if (!is_numeric($value)) {
-					return '';
-				}
-
-				$out = [];
-
-				foreach ($this->options as $b => $name)
-				{
-					if ($value & (0x01 << $b))
-						$out[] = $name;
-				}
-
-				return implode(', ', $out);
-			case 'checkbox':
-				return $value ? 'Oui' : '';
 			case 'date':
-			return CommonModifiers::date_short($value, false);
+				return CommonModifiers::date_short($value, false);
 			case 'datetime':
 				return CommonModifiers::date_short($value, true);
 			case 'country':
@@ -473,7 +490,39 @@ class DynamicField extends Entity
 				}
 				return $value;
 			default:
-				return (string) $value;
+				return (string) $this->getExportValue($value);
 		}
+	}
+
+	public function getExportValue($value)
+	{
+		if (null === $value) {
+			return null;
+		}
+
+		if ($this->type === 'checkbox') {
+			return $value ? 'Oui' : '';
+		}
+		elseif ($this->type === 'multiple') {
+			// Useful for search results, if a value is not a number
+			if (!is_numeric($value)) {
+				return '';
+			}
+
+			$out = [];
+
+			foreach ($this->options as $b => $name)
+			{
+				if ($value & (0x01 << $b))
+					$out[] = $name;
+			}
+
+			return implode(', ', $out);
+		}
+		elseif ($this->type === 'country') {
+			return Utils::getCountryName($value);
+		}
+
+		return $value;
 	}
 }

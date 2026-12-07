@@ -4,6 +4,26 @@ $upload_here = $context_specific_root ? null : $dir->path;
 ?>
 {include file="_head.tpl" title=$title current="docs" hide_title=true upload_here=$upload_here}
 
+{if $_GET.browser}
+<iframe src="/dav/documents/"></iframe>
+<style type="text/css">
+{literal}
+body, html, main {
+	height: 100%;
+	overflow: hidden;
+}
+iframe {
+	width: 100%;
+	height: 100%;
+	border: none;
+}
+main {
+	padding: 0;
+}
+{/literal}
+</style>
+{else}
+
 <nav class="tabs">
 	{if $session->canAccess($session::SECTION_CONFIG, $session::ACCESS_ADMIN)}
 		{size_meter
@@ -61,7 +81,7 @@ $upload_here = $context_specific_root ? null : $dir->path;
 	<h2>
 		{if $context == File::CONTEXT_TRANSACTION}
 			{if $context_ref}
-				Écriture #{$context_ref}
+				Écriture n°{$context_ref}
 			{else}
 				Fichiers joints aux écritures comptables
 			{/if}
@@ -129,7 +149,7 @@ $upload_here = $context_specific_root ? null : $dir->path;
 						{input type="checkbox" name="check[]" value=$item.path}
 					</td>
 				{/if}
-				<td class="num"><a href="{$admin_url}acc/transactions/details.php?id={$item.id}">#{$item.id}</a></td>
+				<td class="num"><a href="{$admin_url}acc/transactions/details.php?id={$item.id}">{$item.id}</a></td>
 				<th scope="row"><a href="?path={$item.path}">{$item.label}</a></th>
 				<td>{$item.date|date_short}</td>
 				<td>{$item.reference}</td>
@@ -265,16 +285,12 @@ $upload_here = $context_specific_root ? null : $dir->path;
 	<p class="alert block">Il n'y a aucun fichier dans ce dossier.</p>
 {/if}
 
-{if $dir->path == $dir->context()}
-<div class="help flex">
-	<p>
-		Adresse WebDAV&nbsp;:
-		{copy_button label=$dir->webdav_root_url()}
+{if $dir->path === $dir->context()}
+	<p class="actions">
+		{linkbutton shape="help" href="./webdav.php" label="Accès avec une application" target="_dialog"}
 	</p>
-	<p>
-		{linkbutton shape="help" href=HELP_PATTERN_URL|args:"webdav" label="Accéder aux documents avec WebDAV" target="_dialog"}
-	</p>
-</div>
+{/if}
+
 {/if}
 
 {include file="_foot.tpl"}

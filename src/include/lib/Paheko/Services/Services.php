@@ -158,12 +158,15 @@ class Services
 		$list->setModifier(function (&$row) {
 			if ($row->duration) {
 				$row->date = sprintf('%d jours', $row->duration);
+				$row->date_color = 'green';
 			}
 			elseif ($row->start_date) {
 				$row->date = sprintf('%s au %s', Utils::shortDate($row->start_date), Utils::shortDate($row->end_date));
+				$row->date_color = 'tan';
 			}
 			else {
 				$row->date = 'ponctuelle';
+				$row->date_color = 'greyblue';
 			}
 		});
 
@@ -173,5 +176,18 @@ class Services
 	static public function hasArchivedServices(): bool
 	{
 		return DB::getInstance()->test(Service::TABLE, 'archived = 1');
+	}
+
+	static public function getSubscriptionStatus($o): array
+	{
+		if ($o->end_date) {
+			return $o->status === -1 ? ['Terminée', 'grey'] : ['En cours', 'green'];
+		}
+		elseif ($o->duration) {
+			return $o->status === -1 ? ['Expirée', 'orange'] : ['À jour', 'green'];
+		}
+		else {
+			return ['Ponctuelle', 'greyblue'];
+		}
 	}
 }

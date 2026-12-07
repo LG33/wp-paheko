@@ -3,6 +3,7 @@
 namespace Paheko\Files\WebDAV;
 
 use KD2\WebDAV\NextCloud as WebDAV_NextCloud;
+use KD2\WebDAV\NextCloud\SharesInterface;
 use KD2\WebDAV\Exception as WebDAV_Exception;
 
 use Paheko\Config;
@@ -10,11 +11,15 @@ use Paheko\Utils;
 use Paheko\UserException;
 use Paheko\Users\Users;
 use Paheko\Files\Files;
+use Paheko\Files\Shares;
 use Paheko\Entities\Files\File;
+use Paheko\Entities\Files\Share;
 
 use const Paheko\{LOCAL_SECRET_KEY, ADMIN_URL, CACHE_ROOT, WWW_URL, ROOT};
 
-class NextCloud extends WebDAV_NextCloud
+use DateTimeInterface;
+
+class NextCloud extends WebDAV_NextCloud implements SharesInterface
 {
 	protected string $temporary_chunks_path;
 	protected string $prefix = File::CONTEXT_DOCUMENTS . '/';
@@ -123,7 +128,7 @@ class NextCloud extends WebDAV_NextCloud
 
 		while (!feof($pointer)) {
 			$data = fread($pointer, 8192);
-			$used += strlen($used);
+			$used += strlen($data);
 
 			if ($used > $quota['total']) {
 				$this->deleteChunks($login, $name);
@@ -168,6 +173,11 @@ class NextCloud extends WebDAV_NextCloud
 		$exists = Files::exists($target);
 
 		try {
+			// Assert we can create the file at the desired location
+			if (!File::canCreate($target, Session::getInstance())) {
+				throw new WebDAV_Exception('Vous n\'avez pas l\'autorisation de créer ce fichier', 403);
+			}
+
 			$out = fopen($tmp_file, 'wb');
 			$processed = 0;
 
@@ -204,21 +214,22 @@ class NextCloud extends WebDAV_NextCloud
 
 	public function serveThumbnail(string $uri, int $width, int $height, bool $crop = false, bool $preview = false): void
 	{
-		if (!preg_match('/\.(?:jpe?g|gif|png|webp)$/', $uri)) {
-			http_response_code(404);
-			return;
-		}
-
 		$this->requireAuth();
 		$uri = preg_replace(self::WEBDAV_BASE_REGEXP, '', $uri);
-		$file = Files::get(File::CONTEXT_DOCUMENTS . '/' . $uri);
+
+		// Add prefix for nextcloud/owncloud clients, but not for HTTP DAV client
+		if (preg_match('/mirall|ownCloud|opencloud|nextcloud/i', $_SERVER['HTTP_USER_AGENT'] ?? '')) {
+			$uri = $this->prefix . $uri;
+		}
+
+		$file = Files::get($uri);
 
 		if (!$file) {
 			throw new WebDAV_Exception('Not found', 404);
 		}
 
-		if (!$file->image) {
-			throw new WebDAV_Exception('Not an image', 404);
+		if (!$file->hasThumbnail()) {
+			throw new WebDAV_Exception('No thumbnail', 404);
 		}
 
 		if ($crop) {
@@ -231,7 +242,7 @@ class NextCloud extends WebDAV_NextCloud
 			$size = '150px';
 		}
 
-		$file->validateCanRead();
+		$file->validateCanRead(Session::getInstance());
 
 		$this->server->log('Serving thumbnail for: %s - size: %s', $uri, $size);
 
@@ -243,8 +254,31 @@ class NextCloud extends WebDAV_NextCloud
 		}
 	}
 
-	protected function nc_avatar(): void
+	protected function nc_avatar(string $uri): void
 	{
 		Users::serveAvatar($_SERVER['REQUEST_URI'] ?? '');
+	}
+
+	public function createShareLink(string $uri, array $permissions, ?DateTimeInterface $expiry, ?string $password): string
+	{
+		$this->requireAuth();
+		$option = in_array(self::PERM_WRITE, $permissions) ? Share::EDIT : Share::VIEW;
+
+		$file = Files::get($uri);
+
+		if (!$file) {
+			throw new WebDAV_Exception('Unknown file path', 404);
+		}
+
+		$session = Session::getInstance();
+
+		if (!$file->canShare($session)) {
+			throw new WebDAV_Exception('You don\'t have the permission to share this file', 403);
+		}
+
+		$share = Shares::create($file, $session, $option, null, $password);
+		$share->set('expiry', $expiry);
+		$share->save();
+		return $share->url();
 	}
 }

@@ -15,13 +15,15 @@
 			<td>Projet</td>
 			{/if}
 			{if isset($criterias) && $criterias.project}<td>Cumul</td>{/if}
-			{if !empty($action)}<td></td>{/if}
+			{if !empty($actions)}
+			<td class="actions"></td>
+			{/if}
 		</tr>
 	</thead>
 	{foreach from=$journal item="transaction"}
 	<tbody>
 		<tr>
-			<td rowspan="{$transaction.lines|count}" class="num" data-spreadsheet-type="string">{if $transaction.id}<a href="{$admin_url}acc/transactions/details.php?id={$transaction.id}">#{$transaction.id}</a>{/if}</td>
+			<td rowspan="{$transaction.lines|count}" class="num" data-spreadsheet-type="string">{if $transaction.id}<a href="{$admin_url}acc/transactions/details.php?id={$transaction.id}">{$transaction.id}</a>{/if}</td>
 			<td rowspan="{$transaction.lines|count}" data-spreadsheet-type="string">{$transaction.reference}</td>
 			<td rowspan="{$transaction.lines|count}" data-spreadsheet-type="date" data-spreadsheet-value="{$transaction.date|date:'Y-m-d'}">{$transaction.date|date_short}</td>
 			<th scope="row" rowspan="{$transaction.lines|count}" data-spreadsheet-type="string">{$transaction.label}</th>
@@ -40,10 +42,8 @@
 				<?php $running_sum = ($running_sum ?? 0) - $line->debit + $line->credit; ?>
 				<td>{$running_sum|raw|money:false}</td>
 			{/if}
-			{if !empty($action) && $k == 0}
-			<td class="actions" rowspan="{$transaction.lines|count}">
-				{linkbutton href=$action.href|args:$transaction.id shape=$action.shape label=$action.label}
-			</td>
+			{if !empty($actions) && $k === 0}
+			<td class="actions" rowspan="{$transaction.lines|count}">{$actions|raw|args:$transaction.id}</td>
 			{/if}
 		</tr>
 		{/foreach}

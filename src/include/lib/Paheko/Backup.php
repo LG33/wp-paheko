@@ -216,6 +216,7 @@ class Backup
 		// Use a temporary file so that if BACKUPS_ROOT is on NFS,
 		// we don't have issues with SQLite writing over NFS
 		$tmp = tempnam(CACHE_ROOT, 'sqlite-backup-');
+		$start = time();
 
 		// use VACUUM INTO when SQLite 3.27+ is available
 		if ($db->hasFeatures('vacuum_into')) {
@@ -245,6 +246,11 @@ class Backup
 
 		if (null !== $destination) {
 			rename($tmp, $destination);
+
+			// The backup can take a while, make sure the file time is defined
+			// as when the backup started, not when it finished, to avoid issues
+			// with running the cron only once a day
+			touch($destination, $start);
 		}
 
 		return $destination ?? $tmp;
@@ -422,12 +428,13 @@ class Backup
 	static public function dump(?string $name = null): void
 	{
 		$config = Config::getInstance();
-		$tmp_file = null;
+		$tmp = false;
 
 		if (null === $name) {
 			$download_name = sprintf('%s - Sauvegarde données - %s', $config->get('org_name'), date('Y-m-d'));
 
 			$file = self::make(null);
+			$tmp = true;
 		}
 		else {
 			self::validateFileName($name);
@@ -452,6 +459,11 @@ class Backup
 
 		// Append integrity hash
 		echo $hash;
+
+		// Delete temporary file
+		if ($tmp === true) {
+			Utils::safe_unlink($tmp);
+		}
 	}
 
 	/**
@@ -477,7 +489,10 @@ class Backup
 	 */
 	static public function restoreFromUpload(array $file, ?Session $session, bool $check_integrity = true): int
 	{
-		if (empty($file['size']) || empty($file['tmp_name']) || !empty($file['error'])) {
+		if (empty($file['size'])
+			|| empty($file['tmp_name'])
+			|| !empty($file['error'])
+			|| !is_uploaded_file($file['tmp_name'])) {
 			throw new UserException('Le fichier n\'a pas été correctement envoyé. Essayer de le renvoyer à nouveau.');
 		}
 
@@ -557,6 +572,7 @@ class Backup
 		// First try to open database
 		try {
 			$db = new \SQLite3($file, \SQLITE3_OPEN_READONLY);
+			$db->enableExceptions(true);
 		}
 		catch (\Exception $e) {
 			throw new UserException('Le fichier fourni n\'est pas une base de données valide. ' .
@@ -630,18 +646,28 @@ class Backup
 			throw new UserException('Ce fichier n\'est pas une sauvegarde Paheko (application_id ne correspond pas).', self::NO_APP_ID);
 		}
 
-		// module and plugins names should never contain a slash, if it does it might be a malicious database
-		$malicious_plugins = $db->querySingle('SELECT 1 FROM plugins WHERE name LIKE \'%/%\' OR name LIKE \'%\\%\';', false);
-		$malicious_modules = $db->querySingle('SELECT 1 FROM modules WHERE name LIKE \'%/%\' OR name LIKE \'%\\%\';', false);
+		try {
+			// module and plugins names should never contain a slash, if it does it might be a malicious database
+			$malicious_plugins = $db->querySingle('SELECT 1 FROM plugins WHERE name LIKE \'%/%\' OR name LIKE \'%\\%\';', false);
+			$malicious_modules = $db->querySingle('SELECT 1 FROM modules WHERE name LIKE \'%/%\' OR name LIKE \'%\\%\';', false);
 
-		// File names or paths must never try to do path traversal, or it might be malicious
-		$malicious_modules_templates = $db->querySingle('SELECT 1 FROM modules_templates WHERE name LIKE \'%..%\';', false);
-		$malicious_files = $db->querySingle('SELECT 1 FROM files WHERE name LIKE \'%../%\' OR name LIKE \'%..\\%\'
-			OR path LIKE \'%../%\' OR path LIKE \'%..\\%\'
-			OR parent LIKE \'%../%\' OR parent LIKE \'%..\\%\';', false);
+			// File names or paths must never try to do path traversal, or it might be malicious
+			$malicious_modules_templates = $db->querySingle('SELECT 1 FROM modules_templates WHERE name LIKE \'%..%\';', false);
+			$malicious_files = $db->querySingle('SELECT 1 FROM files WHERE name LIKE \'%../%\' OR name LIKE \'%..\\%\'
+				OR path LIKE \'%../%\' OR path LIKE \'%..\\%\'
+				OR parent LIKE \'%../%\' OR parent LIKE \'%..\\%\';', false);
 
-		if ($malicious_plugins || $malicious_modules || $malicious_modules_templates || $malicious_files) {
-			throw new UserException('Malicious database detected (path traversal attempt)');
+			if ($malicious_plugins || $malicious_modules || $malicious_modules_templates || $malicious_files) {
+				throw new UserException('Malicious database detected (path traversal attempt)');
+			}
+		}
+		catch (\Throwable $e) {
+			if ($db->lastErrorCode()) {
+				throw new UserException('Invalid database: ' . $db->lastErrorMsg());
+			}
+			else {
+				throw $e;
+			}
 		}
 
 		// Try to handle case where the admin performing the restore is no longer an admin in the restored database

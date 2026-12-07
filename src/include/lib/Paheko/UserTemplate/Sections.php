@@ -3,6 +3,7 @@
 namespace Paheko\UserTemplate;
 
 use KD2\DB\DB_Exception;
+use KD2\DB\SQLite3;
 use Paheko\DB;
 use Paheko\DynamicList;
 use Paheko\Extensions;
@@ -17,6 +18,8 @@ use Paheko\Files\Files;
 use Paheko\Entities\Files\File;
 use Paheko\Entities\Accounting\Year;
 use Paheko\Users\DynamicFields;
+
+use const Paheko\SQLITE_JOURNAL_MODE;
 
 class Sections
 {
@@ -70,38 +73,17 @@ class Sections
 		'count',
 	];
 
-	/**
-	 * List of tables and columns that are restricted in SQL queries
-	 *
-	 * ~column means the column will always be returned as NULL
-	 * -column or !table means trying to access this column or table will return an error
-	 * see KD2/DB/SQLite3 code for details
-	 *
-	 * Note: column restrictions are only possible with PHP >= 8.0
-	 */
-	const SQL_TABLES = [
-		// Allow access to all tables
-		'*' => null,
-		// Restrict access to private fields in users
-		'users' => ['~password', '~pgp_key', '~otp_secret', '~otp_recovery_codes'],
-		// Restrict access to some private tables
-		'!emails' => null,
-		'!emails_queue' => null,
-		'!compromised_passwords_cache' => null,
-		'!compromised_passwords_cache_ranges' => null,
-		'!api_credentials' => null,
-		'!plugins_signals' => null,
-		'!config' => null,
-		'!users_sessions' => null,
-		'!logs' => null,
-	];
-
-	static protected $_cache = [];
+	static protected array $_cache = [];
+	static protected int $read_transaction = 0;
 
 	static public function selectStart(string $name, string $sql, UserTemplate $tpl, int $line): string
 	{
-		$sql = strtok($sql, ';');
-		$extra_params = strtok('');
+		// Split string at semicolon, unless in comment or inside balanced quotes
+		$regexp = "/'(?:''|[^'])*'(*SKIP)(*F)|\"(?:\"\"|[^\"])*\"(*SKIP)(*F)|--[^\\r\\n]*(*SKIP)(*F)|;/";
+		$parts = preg_split($regexp, $sql, 2);
+
+		$sql = trim($parts[0] ?? '');
+		$extra_params = trim($parts[1] ?? '');
 
 		$i = 0;
 		$params = '';
@@ -119,7 +101,7 @@ class Sections
 		}, $sql);
 
 		$sql = 'SELECT ' . $sql;
-		$sql = var_export($sql, true);
+		$sql = $tpl->_exportArgument($sql);
 
 		$params .= ' sql=' . $sql . ' ' . $extra_params;
 
@@ -284,6 +266,14 @@ class Sections
 	 */
 	static protected function _createModuleIndexes(string $table, string $where): void
 	{
+		// Disable writing to database when a read is currently open
+		// this is because a write requires an EXCLUSIVE lock which cannot be
+		// acquired because a read has a SHARED lock (when journal_mode is not WAL)
+		if (self::$read_transaction
+			&& SQLITE_JOURNAL_MODE !== 'WAL') {
+			return;
+		}
+
 		preg_match_all('/json_extract\s*\(\s*document\s*,\s*(?:\'(.*?)\'|\"(.*?)\")\s*\)/', $where, $match, PREG_SET_ORDER);
 
 		if (!count($match)) {
@@ -317,7 +307,7 @@ class Sections
 
 	static public function load(array $params, UserTemplate $tpl, int $line): \Generator
 	{
-		$db = DB::getInstance();
+		$db = self::DB();
 
 		if (isset($params['module'])) {
 			$name = $params['module'];
@@ -433,6 +423,8 @@ class Sections
 
 		$query = self::sql($params, $tpl, $line);
 
+		self::$read_transaction++;
+
 		foreach ($query as $row) {
 			if (isset($row['json'])) {
 				$json = json_decode($row['json'], true);
@@ -449,6 +441,8 @@ class Sections
 
 			yield $row;
 		}
+
+		self::$read_transaction--;
 	}
 
 	static protected function _getModuleColumnsFromSchema(string $schema, ?string $columns, UserTemplate $tpl, int $line): array
@@ -520,7 +514,7 @@ class Sections
 		if (empty($params['schema']) && empty($params['select'])) {
 			throw new TemplateException('Missing schema parameter');
 		}
-		$db = DB::getInstance();
+		$db = self::DB();
 
 		if (isset($params['module'])) {
 			$name = $params['module'];
@@ -691,7 +685,11 @@ class Sections
 		$tpl->assign('disable_user_sort', boolval($params['disable_user_sort'] ?? ($params['disable_user_ordering'] ?? false)));
 		$tpl->display();
 
+		self::$read_transaction++;
+
 		yield from $i;
+
+		self::$read_transaction--;
 
 		echo '</tbody>';
 		echo '</table>';
@@ -785,7 +783,7 @@ class Sections
 
 		if (!empty($params['assign_list'])) {
 			$list = [];
-			$db = DB::getInstance();
+			$db = self::DB();
 			$sql = sprintf('SELECT id, label, code FROM %s WHERE archived = %d ORDER BY code, label COLLATE U_NOCASE;',
 				$params['tables'],
 				$params['archived']
@@ -828,12 +826,15 @@ class Sections
 			$params['select'] = 'u.*';
 		}
 
-		$params['select'] .= sprintf(', u.id AS id, %s AS _name, u.%s AS _login, u.%s AS _number, u.%s AS _email',
+		$params['select'] .= sprintf(', u.id AS id, %s AS _name, u.%s AS _login, u.%s AS _number',
 			$id_field,
 			$db->quoteIdentifier($login_field),
 			$db->quoteIdentifier($number_field),
-			$db->quoteIdentifier($email_field)
 		);
+
+		if ($email_field) {
+			$params['select'] .= sprintf(', u.%s AS _email', $db->quoteIdentifier($email_field));
+		}
 
 		$params['tables'] = 'users_view AS u';
 
@@ -969,6 +970,7 @@ class Sections
 		$id_field = DynamicFields::getNameFieldsSQL();
 
 		$params['select'] = sprintf('t.*, SUM(l.credit) AS credit, SUM(l.debit) AS debit,
+			COUNT(l.id) AS lines_count,
 			GROUP_CONCAT(DISTINCT a.code) AS accounts_codes,
 			CASE WHEN t.type != 0 THEN l.reference ELSE NULL END AS payment_reference,
 			(SELECT GROUP_CONCAT(DISTINCT %s) FROM users WHERE id IN (SELECT id_user FROM acc_transactions_users WHERE id_transaction = t.id)) AS users_names', $id_field);
@@ -1147,7 +1149,7 @@ class Sections
 			unset($params['private']);
 		}
 
-		$allowed_tables = self::SQL_TABLES;
+		$allowed_tables = DB::DEFAULT_AUTHORIZER_RULES;
 
 		if (array_key_exists('search', $params)) {
 			if (trim((string) $params['search']) === '') {
@@ -1157,9 +1159,11 @@ class Sections
 			$params[':search'] = substr(trim($params['search']), 0, 100);
 			unset($params['search']);
 
-			$params['tables'] .= ' INNER JOIN files_search ON files_search.path = \'web/\' || w.uri';
-			$params['select'] .= ', rank(matchinfo(files_search), 0, 1.0, 1.0) AS points, snippet(files_search, \'<mark>\', \'</mark>\', \'…\', 2) AS snippet';
-			$params['where'] .= ' AND files_search MATCH :search';
+			$params['tables'] .= ' INNER JOIN web_search ON web_search.docid = w.rowid';
+			$params['select'] .= ', rank(matchinfo(web_search), 1.0, 0.9) AS points, '
+				. 'snippet(web_search, \'<mark>\', \'</mark>\', \'…\', 1, -30) AS snippet, '
+				. 'snippet(web_search, \'<mark>\', \'</mark>\', \'…\', 0, -30) AS title_snippet';
+			$params['where'] .= ' AND web_search MATCH :search';
 
 			$params['order'] = 'points DESC';
 			$params['limit'] = '30';
@@ -1241,10 +1245,10 @@ class Sections
 
 		unset($params['duplicates']);
 
-		foreach (self::sql($params, $tpl, $line, $allowed_tables) as $row) {
+		foreach (self::sql($params, $tpl, $line) as $row) {
 			if (empty($params['count'])) {
 				$data = $row;
-				unset($data['points'], $data['snippet']);
+				unset($data['points'], $data['snippet'], $data['title_snippet']);
 
 				$page = new Page;
 				$page->exists(true);
@@ -1289,7 +1293,7 @@ class Sections
 	static protected function _getPageIdFromPath(string $path): ?int
 	{
 		return self::cache('page_id_' . md5($path), function () use ($path) {
-			$db = DB::getInstance();
+			$db = self::DB();
 			return $db->firstColumn('SELECT id FROM web_pages WHERE uri = ?;', Utils::basename($path)) ?: null;
 		});
 	}
@@ -1310,7 +1314,8 @@ class Sections
 			return;
 		}
 
-		$db = DB::getInstance();
+		$db = self::DB();
+
 		$params['where'] ??= '';
 
 		// Fetch page
@@ -1369,7 +1374,7 @@ class Sections
 				$db->begin();
 
 				// Put files mentioned in the text in a temporary table
-				$db->exec('CREATE TEMP TABLE IF NOT EXISTS files_tmp_in_text (page_id, uri);');
+				$db->exec('CREATE TEMP TABLE IF NOT EXISTS temp.files_tmp_in_text (page_id, uri);');
 
 				foreach ($page->listTaggedAttachments() as $uri) {
 					$db->insert('files_tmp_in_text', ['page_id' => $page->id(), 'uri' => $uri]);
@@ -1429,24 +1434,33 @@ class Sections
 
 		$out = $ext->asArray();
 		$out['config'] = ($ext->module ?? $ext->plugin)->config;
+		$out['storage_root'] = ($ext->module ?? $ext->plugin)->storage_root();
 		unset($out['module'], $out['plugin']);
 		yield $out;
 	}
 
 	static public function files(array $params, UserTemplate $ut, int $line): \Generator
 	{
-		if (empty($ut->module)) {
-			throw new TemplateException('Module could not be found');
-		}
+		$path = $params['path'] ?? '';
 
-		$path = $ut->module->storage_root();
-
-		if (isset($params['path'])) {
-			if (preg_match('!/\.|\.\.|//|\\\\!', $path)) {
-				throw new TemplateException(sprintf('"path" parameter is invalid: "%s"', $params['path']));
+		if (empty($path)
+			|| !is_string($path)
+			|| substr($path, 0, 1) !== '/') {
+			if (empty($ut->module)) {
+				throw new TemplateException('Module could not be found');
 			}
 
-			$path .= '/' . $params['path'];
+			$path = $ut->module->storage_root();
+
+			if (isset($params['path']) && is_string($params['path'])) {
+				$path .= '/' . $params['path'];
+			}
+		}
+
+		$path = trim($path, '/');
+
+		if (preg_match('!/\.|\.\.|//|\\\\!', $path)) {
+			throw new TemplateException(sprintf('"path" parameter is invalid: "%s"', $path));
 		}
 
 		$parent = Files::get($path);
@@ -1469,13 +1483,31 @@ class Sections
 				'download_url'  => $file->isDir() ? null : $file->url(true),
 				'thumbnail_url' => $file->thumb_url(),
 				'preview_html'  => $file->previewHTML(),
+				'link_html'     => $file->link(Session::getInstance(), 'auto'),
 			];
 
 			yield array_merge($file->asArray(), $extra);
 		}
 	}
 
-	static public function sql(array $params, UserTemplate $tpl, int $line, ?array $allowed_tables = self::SQL_TABLES): \Generator
+	static protected function DB(): SQLite3
+	{
+		static $db = null;
+
+		if (null !== $db) {
+			return $db;
+		}
+
+		$rules = DB::DEFAULT_AUTHORIZER_RULES;
+
+		// Allow access to temp database (CREATE TEMP TABLE etc.)
+		$rules['temp.'] = [];
+
+		$db = DB::getInstance()->getRestrictedConnection(compact('rules'));
+		return $db;
+	}
+
+	static public function sql(array $params, UserTemplate $tpl, int $line): \Generator
 	{
 		static $defaults = [
 			'select' => '*',
@@ -1548,13 +1580,10 @@ class Sections
 			$sql = self::_moduleReplaceJSONExtract($sql, $table);
 		}
 
-		$db = DB::getInstance();
+		$db = self::DB();
 
 		try {
-			// Lock database against changes
-			$db->setReadOnly(true);
-
-			$statement = $db->protectSelect($allowed_tables, $sql);
+			$statement = $db->prepare($sql);
 
 			$args = [];
 
@@ -1577,8 +1606,6 @@ class Sections
 			if (!empty($params['explain'])) {
 				self::_debugExplain($statement->getSQL(true));
 			}
-
-			$db->setReadOnly(false);
 		}
 		catch (DB_Exception $e) {
 			if (strpos($e->getMessage(), 'malformed MATCH') !== false) {
@@ -1588,13 +1615,23 @@ class Sections
 			throw new TemplateException(sprintf("à la ligne %d erreur SQL :\n%s\n\nRequête exécutée :\n%s", $line, $e->getMessage(), $sql));
 		}
 
-		while ($row = $result->fetchArray(\SQLITE3_ASSOC))
-		{
-			if (isset($params['assign'])) {
-				$tpl::_assign(['var' => $params['assign'], 'value' => $row], $tpl, $line);
-			}
+		self::$read_transaction++;
 
-			yield $row;
+		try {
+			while ($row = $result->fetchArray(\SQLITE3_ASSOC)) {
+				if (isset($params['assign'])) {
+					$tpl::_assign(['var' => $params['assign'], 'value' => $row], $tpl, $line);
+				}
+
+				yield $row;
+			}
 		}
+		finally {
+			// The result must be finalized, or else we might encounter
+			// a lock when trying to write after doing a break inside a foreach on this generator!
+			$result->finalize();
+		}
+
+		self::$read_transaction--;
 	}
 }

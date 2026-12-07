@@ -6,6 +6,7 @@ use Paheko\DB;
 use Paheko\Users\Session;
 
 use KD2\DB\EntityManager as EM;
+use KD2\DB\SQLite3;
 
 class DynamicList implements \Countable
 {
@@ -33,6 +34,11 @@ class DynamicList implements \Countable
 	protected string $tables;
 
 	/**
+	 * List of restricted tables for authorizer (optional)
+	 */
+	protected array $restricted_tables = [];
+
+	/**
 	 * WHERE clause
 	 */
 	protected string $conditions;
@@ -43,9 +49,24 @@ class DynamicList implements \Countable
 	protected ?string $group = null;
 
 	/**
-	 * Default order column (must reference a valid key of $columns)
+	 * Current order column (must reference a valid key of $columns)
 	 */
 	protected string $order;
+
+	/**
+	 * Current ASC/DESC
+	 */
+	protected bool $desc = true;
+
+	/**
+	 * Default order column
+	 */
+	protected string $default_order;
+
+	/**
+	 * Default DESC value
+	 */
+	protected bool $default_desc = true;
 
 	/**
 	 * Modifier callback function
@@ -91,11 +112,6 @@ class DynamicList implements \Countable
 	 */
 	protected ?string $entity = null;
 	protected ?string $entity_select = null;
-
-	/**
-	 * Default ASC/DESC
-	 */
-	protected bool $desc = true;
 
 	/**
 	 * Number of items per page
@@ -156,6 +172,7 @@ class DynamicList implements \Countable
 		$this->tables = $tables;
 		$this->conditions = $conditions;
 		$this->order = key($columns);
+		$this->default_order = $this->order;
 	}
 
 	public function __isset($key)
@@ -248,19 +265,35 @@ class DynamicList implements \Countable
 		}
 	}
 
-	public function removeColumns(array $columns)
+	public function removeColumns(array $columns): void
 	{
 		foreach ($columns as $name) {
 			unset($this->columns[$name]);
 		}
 	}
 
-	public function hasColumn(string $key)
+	public function hasColumn(string $key): bool
 	{
-		return array_key_exists($key, $this->columns);
+		$column = $this->columns[$key] ?? null;
+
+		if (null === $column
+			|| !isset($column['label'])) {
+			return false;
+		}
+
+		if (isset($column['only_with_order'])) {
+			return ($column['only_with_order'] == $this->order);
+		}
+
+		return true;
 	}
 
-	public function addTables(string $tables)
+	public function setRestrictedTables(array $tables): void
+	{
+		$this->restricted_tables = $tables;
+	}
+
+	public function addTables(string $tables): void
 	{
 		$this->tables .= ' ' . ltrim($tables);
 	}
@@ -270,7 +303,7 @@ class DynamicList implements \Countable
 	 * (using the SELECT clause passed) instead of the specified columns.
 	 * Columns will only be used for the header and ordering
 	 */
-	public function setEntity(string $entity, string $select = '*')
+	public function setEntity(string $entity, string $select = '*'): void
 	{
 		$this->entity = $entity;
 		$this->entity_select = $select;
@@ -284,6 +317,9 @@ class DynamicList implements \Countable
 
 		$this->order = $key;
 		$this->desc = $desc;
+
+		$this->default_order = $key;
+		$this->default_desc = $desc;
 	}
 
 	public function getOrderIsDesc(): bool
@@ -301,11 +337,21 @@ class DynamicList implements \Countable
 		return $this->group;
 	}
 
+	public function DB(): SQLite3
+	{
+		if (count($this->restricted_tables)) {
+			return DB::getInstance()->getRestrictedConnection(['rules' => $this->restricted_tables, 'unicode_like' => true]);
+		}
+		else {
+			return DB::getInstance();
+		}
+	}
+
 	public function count(): int
 	{
 		if (null === $this->count_result) {
 			$sql = $this->SQL(true);
-			$this->count_result = DB::getInstance()->firstColumn($sql, $this->parameters);
+			$this->count_result = $this->DB()->firstColumn($sql, $this->parameters);
 		}
 
 		return (int) $this->count_result;
@@ -389,7 +435,7 @@ class DynamicList implements \Countable
 			$this->iterator = EM::getInstance($this->entity)->iterate($this->SQL());
 		}
 		else {
-			$this->iterator = DB::getInstance()->iterate($this->SQL(), $this->parameters);
+			$this->iterator = $this->DB()->iterate($this->SQL(), $this->parameters);
 		}
 
 		$row = null;
@@ -582,6 +628,60 @@ class DynamicList implements \Countable
 		return $sql;
 	}
 
+	public function loadFromPreferences(): void
+	{
+		if (!($u = Session::getLoggedUser())) {
+			return;
+		}
+
+		$preferences = $u->getPreference($this->getPreferencesKey()) ?? null;
+
+		$order = $preferences->o ?? null;
+		$desc = $preferences->d ?? null;
+
+		if ($order && $desc !== null) {
+			$this->order = $order;
+			$this->desc = $desc;
+		}
+	}
+
+	protected function getPreferencesKey(): string
+	{
+		$elements = [];
+
+		foreach ($this->preference_hash_elements as $e => $enabled) {
+			if (!$enabled) {
+				continue;
+			}
+
+			$elements[$e] = $this->$e;
+		}
+
+		ksort($elements);
+
+		return 'list_' . md5(json_encode($elements));
+	}
+
+	public function saveToPreferences(): void
+	{
+		if (!($u = Session::getLoggedUser())) {
+			return;
+		}
+
+		$key = $this->getPreferencesKey();
+
+		// Save current order, if different than default
+		if ($this->order === $this->default_order
+			&& $this->desc === $this->default_desc) {
+			$u->deletePreference($key);
+		}
+		else {
+			$u->setPreference($key, ['o' => $this->order, 'd' => $this->desc]);
+		}
+
+		$u->savePreferences();
+	}
+
 	public function loadFromQueryString(): void
 	{
 		$export = $_POST['_dl_export'] ?? ($_GET['export'] ?? null);
@@ -590,27 +690,6 @@ class DynamicList implements \Countable
 		$order = null;
 		$desc = null;
 		$hash = null;
-		$preferences = null;
-
-		if ($u = Session::getLoggedUser()) {
-			$elements = [];
-
-			foreach ($this->preference_hash_elements as $e => $enabled) {
-				if (!$enabled) {
-					continue;
-				}
-
-				$elements[$e] = $this->$e;
-			}
-
-			ksort($elements);
-
-			$hash = md5(json_encode($elements));
-			$preferences = $u->getPreference('list_' . $hash) ?? null;
-
-			$order = $preferences->o ?? null;
-			$desc = $preferences->d ?? null;
-		}
 
 		if (!empty($_POST['_dl_order'])) {
 			$order = substr($_POST['_dl_order'], 1);
@@ -622,25 +701,20 @@ class DynamicList implements \Countable
 		}
 
 		if ($export) {
+			// Make sure we remove any content before, eg. partial template output
+			@ob_end_clean();
+
 			$this->export($this->title, $export);
 			exit;
 		}
 
-		// Save current order, if different than default
-		if ($u && $hash
-			&& ($order != ($preferences->o ?? null) || $desc != ($preferences->d ?? null))) {
-			if ($order == $this->order && $desc == $this->desc) {
-				$u->deletePreference('list_' . $hash);
-			}
-			else {
-				$u->setPreference('list_' . $hash, ['o' => $order, 'd' => $desc]);
-			}
-
-			$u->savePreferences();
-		}
-
 		if ($order && array_key_exists($order, $this->columns)) {
-			$this->orderBy($order, $desc);
+			$this->order = $order;
+			$this->desc = $desc;
+			$this->saveToPreferences();
+		}
+		else {
+			$this->loadFromPreferences();
 		}
 
 		if ($page) {

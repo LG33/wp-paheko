@@ -26,6 +26,7 @@ $list_category = isset($_GET['list_category']) && strlen($_GET['list_category'])
 if ($list_category !== null) {
 	$form->runIf('goto', function () use ($user, $list_category, $session) {
 		$list = Users::listByCategory((int) $list_category, $session);
+		$list->loadFromPreferences();
 		$list->toggleNavigation(true);
 		$list->iterateUntilCondition('_user_id', $user->id);
 
@@ -60,7 +61,10 @@ $form->runIf('login_as', function () use ($user, $session, $can_login) {
 		throw new UserException('Accès interdit');
 	}
 
-	Log::add(Log::LOGIN_AS, ['admin' => $session->user()->name()]);
+	if (!is_array(LOCAL_LOGIN)) {
+		Log::add(Log::LOGIN_AS, ['admin' => $session->user()->name()], $user->id());
+	}
+
 	$session->logout();
 	$session->forceLogin($user->id);
 }, $csrf_key, '!?login_as=1');

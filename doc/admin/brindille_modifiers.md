@@ -542,15 +542,16 @@ Décode une chaîne de texte venant d'une URL (alias de `rawurldecode` en PHP).
 
 ## Autres filtres de texte
 
-Les filtres suivants modifient la casse (majuscule/minuscules) d'un texte et ne fonctionneront correctement que si l'extension `mbstring` est installée sur le serveur. Sinon les lettres accentuées ne seront pas modifiées.
+Conseil : il est donc préférable d'utiliser la propriété CSS [`text-transform`](https://developer.mozilla.org/en-US/docs/Web/CSS/text-transform) pour modifier la casse si l'usage n'est que pour l'affichage, et non pas pour enregistrer les données.
 
-Note : il est donc préférable d'utiliser la propriété CSS [`text-transform`](https://developer.mozilla.org/en-US/docs/Web/CSS/text-transform) pour modifier la casse si l'usage n'est que pour l'affichage, et non pas pour enregistrer les données.
-
+* `char_length` : retourne le nombre de caractères dans un texte
 * `tolower` : transforme un texte en minuscules
 * `toupper` : transforme un texte en majuscules
 * `ucfirst` : met la première lettre du texte en majuscule
 * `ucwords` : met la première lettre de chaque mot en majuscule
 * `lcfirst` : met la première lettre du texte en minuscule
+
+Note pour l'auto-hébergement : les filtres suivants modifient la casse (majuscule/minuscules) d'un texte et ne fonctionneront correctement que si l'extension `mbstring` est installée sur le serveur. Sinon les lettres accentuées ne seront pas modifiées.
 
 # Filtres sur les sommes en devises
 

@@ -424,13 +424,15 @@ Voir la [documentation de l'API](https://paheko.cloud/api) pour la liste des fon
 
 | Paramètre | Obligatoire ou optionnel ? | Fonction |
 | :- | :- | :- |
-| `method` | obligatoire | Méthode de requête : `GET` ou `POST` |
+| `method` | obligatoire | Méthode de requête : `GET`, `POST`, `PUT`, etc. |
 | `path` | obligatoire | Chemin de la méthode de l'API à appeler. |
 | `fail` | optionnel | Booléen. Si `true`, alors une erreur sera affichée si la requête échoue. Si `false`, aucune erreur ne sera affichée. Défaut : `true`. |
+| `debug` | optionnel | Booléen. Affiche le contenu de la requête et de la réponse. Défaut : `false` |
+| `display` | optionnel | Booléen. Afficher ce qui est renvoyé par l'API. Surtout utile pour afficher un fichier tel quel par exemple. Défaut : `false` |
 | `assign` | optionnel | Capturer le résultat dans cette variable. |
 | `assign_code` | optionnel | Capturer le code de retour dans cette variable. |
 
-Note : les requêtes de type `PUT` ou `POST` qui nécessitent l'envoi d'un fichier (`import`) ne sont pas fonctionnelles pour le moment.
+Note : les requêtes de type `POST` qui nécessitent l'envoi d'un fichier (import de membres, d'inscriptions, de compta…) ne sont pas fonctionnelles pour le moment.
 
 Par défaut, les requêtes sont réalisées sur la base de données locale, dans ce cas les paramètres suivants sont également disponibles :
 
@@ -438,6 +440,7 @@ Par défaut, les requêtes sont réalisées sur la base de données locale, dans
 | :- | :- | :- |
 | `access` | optionnel | Niveau d'autorisation de l'API (défaut : `admin`). |
 
+Attention à bien vérifier les données passées à cette fonction, notamment les variables `$_GET` et `$_POST` doivent être vérifiées et filtrées, au risque de permettre à un attaquant de modifier votre base de données de manière non prévue.
 
 ```
 {{:assign var="users." value=42}}
@@ -468,6 +471,8 @@ Mais cette fonction permet également d'appeler une API Paheko distante, dans ce
 | `url` | obligatoire | Adresse HTTP de l'instance Paheko distante. |
 | `user` | obligatoire | Identifiant d'accès à l'API distante. |
 | `password` | obligatoire | Mot de passe d'accès à l'API distante. |
+
+Attention : depuis la version 1.3.25, pour des raisons de sécurité, cette fonction nécessite d'autoriser l'adresse de chaque instance Paheko distante par l'hébergeur du Paheko (constante `BRINDILLE_ALLOWED_EXTERNAL_HOSTS` dans la configuration).
 
 ```
 {{:api
@@ -614,6 +619,77 @@ Si le paramètre `file` n'est pas spécifié, un formulaire d'envoi de fichier s
 
 Comme le fichier est chargé en mémoire lors de la première exécution de l'action `initialize`, si le fichier est modifié après cette première exécution, les modifications ne seront pas visibles. Il faut donc exécuter `{{:csv action="clear"}}` pour pouvoir "recharger" le fichier en mémoire à partir des documents.
 
+## http_request
+
+*(Depuis la version 1.3.25)*
+
+Effectue une requête HTTP vers une adresse externe.
+
+Particulièrement utile pour utiliser une API externe.
+
+| Paramètre | Obligatoire ou optionnel ? | Fonction |
+| :- | :- | :- |
+| `url` | obligatoire | Adresse URL à requêter |
+| `method` | optionnel | Méthode HTTP : `GET`, `POST`, `PUT` etc. |
+| `headers` | optionnel | Tableau d'entêtes de la requête HTTP |
+| `body` | optionnel | Corps de la requête HTTP |
+| `content_type` | optionnel | Content-Type de la requête HTTP (en `POST` le défaut sera `application/x-www-form-urlencoded`) |
+| `fail` | optionnel | Booléen. Si `true`, alors une erreur sera affichée si la requête échoue. Si `false`, aucune erreur ne sera affichée. Défaut : `true`. |
+| `debug` | optionnel | Booléen. Si `true`, alors le contenu brut de la requête et de la réponse sont affichés, pour aider au développement. Défaut : `false` |
+| `display_body` | optionnel | Booléen. Si `true`, alors le corps de la réponse HTTP sera affiché. Défaut : `false` |
+| `assign_code` | optionnel | Capturer le code de réponse dans cette variable. |
+| `assign_body` | optionnel | Capturer le corps de la réponse dans cette variable. |
+| `assign_headers` | optionnel | Capturer le tableau des entêtes de la réponse HTTP dans cette variable. |
+
+Tous les autres paramètres seront passés :
+
+* `GET`, `OPTIONS`, ou `HEAD` : ajoutés à l'URL (`url="https://example.org/" param1="ok ok"` donnera `https://example.org/?param1=ok%20ok`)
+* autres méthodes (`POST`, `PUT`, etc.) : passés dans le corps de la requête, en `application/x-www-form-urlencoded` par défaut, ou sous forme de texte encodé en JSON si `content_type` vaut `json`
+
+Note : il est possible que le nom des paramètres à transmettre à la requête HTTP entre en conflit avec les paramètres de la fonction, dans ce cas passer les paramètres de la requête dans `body` pour `POST`.
+
+Limitations :
+
+* par défaut il faut que chaque nom de domaine soit autorisé par l'hébergeur Paheko (constante `BRINDILLE_ALLOWED_EXTERNAL_HOSTS` dans la configuration)
+* limite de 5 requêtes HTTP par page
+* limite de temps (timeout) de 10 secondes par requête
+
+Note : l'envoi de fichiers en `POST` (`multipart/form-data`) n'est pas supporté pour le moment.
+
+Si l'URL appelée renvoie une réponse au format JSON, elle sera automatiquement transformée en tableau dans `assign_body` (pas besoin d'appeler `json_decode`).
+
+Exemple pour envoyer des SMS via l'[API AllMySMS](https://www.allmysms.com/api/api-http-envoi-sms-pro/) :
+
+```
+{{:assign var="id_list." value=1}}
+{{:assign var="id_list." value=2}}
+
+{{#users id=$id_list where="telephone IS NOT NULL"}}
+  {{:assign var="numeros." value=$telephone|}}
+{{/users}}
+
+{{:http_request
+  url="https://api.allmysms.com/http/9.0/"
+  method="POST"
+  fail=true
+  assign_body="return"
+
+  login="abcd"
+  apiKey="secret"
+  tpoa="Mon asso"
+  mobile=$numeros|implode:";"
+  message="Coucou les gens !"
+  coding=2
+  returnformat="json"
+}}
+
+{{if $return.status !== 100}}
+  {{:error message="L'envoi de SMS a échoué : %d - %s"|args:$return.status:$return.statusText}}
+{{else}}
+  Envoi OK !
+{{/if}}
+```
+
 ## signature
 
 Affiche la signature de l'association (en HTML), ou son logo si aucune signature n'a été choisie.
@@ -729,7 +805,7 @@ Il est possible de spécifier d'autres paramètres, ou une clause `where` et des
 * Supprimer le document avec la clé `ABCD` et dont la propriété `type` du document correspond à la valeur `facture` : `{{:delete key="ABCD" type="facture"}}`
 * Supprimer tous les documents : `{{:delete}}`
 * Supprimer tous les documents ayant le type `facture` : `{{:delete type="facture"}}`
-* Supprimer tous les documents de type `devis` ayant une date dans le passé : `{{:delete :type="devis" where="$$.type = :type AND $$.date < datetime()"}}`
+* Supprimer tous les documents de type `devis` ayant une date dans le passé : `{{:delete :type="devis" where="$$.type = :type AND $$.date < datetime('now', 'localtime')"}}`
 
 ## read
 
@@ -809,6 +885,54 @@ Affiche le pied de page de l'administration de l'association.
 ```
 {{:admin_footer}}
 ```
+
+## calendar
+
+Permet d'afficher un calendrier (sur un mois).
+
+| Paramètre | Type | Description |
+| :- | :- | :- |
+| `date` | *string* | Afficher le mois du calendrier correspondant à cette date (laisser vide pour le mois en cours) |
+| `observance` | *bool* | Mettre à `false` pour désactiver l'affichage des jours de fête de l'ONU (petit émoji à côté du jour). (Défaut : `true`) |
+| `navigation` | *bool* | Mettre à `true` pour afficher des boutons de navigation au dessus du calendrier permettant de changer de mois et année. (Défaut : `false`). Un paramètre `&calendar=YYYY-MM` sera ajouté à l'URL de la page. |
+| `css` | *bool* | Mettre à `false` pour ne pas charger le style par défaut du calendrier. (défaut : `true`) |
+| `days` | *array* | Liste des informations à faire apparaître pour les jours (voir ci-dessous). |
+
+Par défaut les jours sont vides. Pour afficher un contenu dans la case d'un jour il faut créer une entrée avec sa date dans un tableau :
+
+```
+{{:assign var="days.2026-09-15" value="Manif pour les retraites"}}
+```
+
+On peut aussi afficher du HTML en utilisant le paramètre `html`. Dans ce cas tous les jours sont en HTML :
+
+```
+{{#capture assign="days.2026-09-03"}}
+  <h4>Kermesse</h4>
+  <a href="/m/bookings/">Réserver</a>
+{{/capture}}
+{{:calendar date="2026-09" days=$days html=true}}
+```
+
+Et on peut aussi passer un sous-tableau pour chaque jour, qui peut comprendre les paramètres suivants :
+
+| Paramètre | Description |
+| :- | :- |
+| `class` | La classe CSS utilisée pour la case d'un jour (des classes sont appliquées automatiquement pour les jours fériés et aujourd'hui). |
+| `events` | Un tableau contenant des événements à afficher. |
+
+Et pour chaque événement il est possible d'avoir les paramètres suivants :
+
+| Paramètre | Description |
+| :- | :- |
+| `start` | Heure de début (format `HH:MM`) |
+| `end` | Heure de fin (format `HH:MM`) |
+| `title` | Nom de l'événement |
+| `subtitle` | Sous-titre de l'événement |
+| `class` | Classe CSS |
+| `hue` | Couleur en degrés, de 0 à 360 |
+| `url` | Adresse du lien sur le nom de l'événement |
+| `target` | Cible du lien sur le nom de l'événement |
 
 ## delete_form
 

@@ -11,7 +11,7 @@
 			{foreach from=$list->iterate() item="row"}
 				<tr>
 					<th scope="row"><a href="fees/?id={$row.id}">{$row.label}</a></th>
-					<td>{$row.date}</td>
+					<td>{tag status=$row.date_color label=$row.date}</td>
 					<td class="num"><a href="details.php?id={$row.id}&amp;type=active">{$row.nb_users_ok}</a></td>
 					<td class="num"><a href="details.php?id={$row.id}&amp;type=expired">{$row.nb_users_expired}</a></td>
 					<td class="num"><a href="details.php?id={$row.id}&amp;type=unpaid">{$row.nb_users_unpaid}</a></td>

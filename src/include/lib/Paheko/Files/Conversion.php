@@ -3,6 +3,7 @@
 namespace Paheko\Files;
 
 use Paheko\Entities\Files\File;
+use Paheko\Exec;
 use Paheko\Static_Cache;
 use Paheko\Utils;
 use Paheko\UserException;
@@ -330,7 +331,7 @@ class Conversion
 			// format=automatic *should* produce YYYY/MM/DD format
 			// locale=fr_FR will make sure numbers are correctly formatted
 			// sheet='$sheet_name' extracts only this sheet
-			$cmd = 'ssconvert --export-type="Gnumeric_stf:stf_assistant" -O "format=automatic locale=fr_FR.UTF-8" %s %s %s 2>&1';
+			$cmd = 'ssconvert --export-type="Gnumeric_stf:stf_assistant" -O "format=automatic locale=fr_FR.UTF-8" %s %s %s';
 		}
 
 		if ($cmd === null
@@ -339,13 +340,13 @@ class Conversion
 		}
 
 		if (in_array('unoconv', $tools, true)) {
-			$cmd = 'unoconv %s -i FilterOptions=44,34,76 -o %3$s %2$s 2>&1';
+			$cmd = 'unoconv %s -i FilterOptions=44,34,76 -o %3$s %2$s';
 		}
 		elseif (in_array('unoconvert', $tools, true)) {
 			// --filter-options PixelWidth=500 --filter-options PixelHeight=500
 			// see https://github.com/unoconv/unoserver/issues/85
 			// see https://github.com/unoconv/unoserver/issues/86
-			$cmd = 'unoconvert %s --convert-to ' . escapeshellarg($format) . ' %s %s 2>&1';
+			$cmd = 'unoconvert %s --convert-to ' . escapeshellarg($format) . ' %s %s';
 		}
 
 		if (!$cmd) {
@@ -354,8 +355,8 @@ class Conversion
 
 		$cmd = sprintf($cmd,
 			CONVERSION_TOOLS[$cmd]['args'] ?? '',
-			Utils::escapeshellarg($source),
-			Utils::escapeshellarg($destination)
+			Exec::escapeshellarg($source),
+			Exec::escapeshellarg($destination)
 		);
 
 		return self::exec($cmd, $destination);
@@ -363,18 +364,20 @@ class Conversion
 
 	static protected function exec(string $cmd, string $destination): bool
 	{
-		$output = '';
-		$code = null;
-		$output = Utils::quick_exec($cmd, 5, $code);
+		$exec = new Exec($cmd, 5);
+		$code = $exec->run();
+		$output = $exec->getStdout();
 
 		if ($code === 127) {
-			throw new \LogicException(sprintf('Command "%s" failed as it wasn\'t found. Disable this command or install it. %s', $cmd, $output));
+			$debug_output = $output . "\n" . $exec->getStderr();
+			throw new \LogicException(sprintf('Command "%s" failed as it wasn\'t found. Disable this command or install it. %s', $cmd, $debug_output));
 		}
 
 		// Don't trust return code as it can return != 0 even if generation was OK
 		if (!file_exists($destination) || filesize($destination) < 10) {
 			Utils::safe_unlink($destination);
-			$e = new \RuntimeException($cmd . ' execution failed with code: ' . $code . "\n" . $output);
+			$debug_output = $output . "\n" . $exec->getStderr();
+			$e = new \RuntimeException($cmd . ' execution failed with code: ' . $code . "\n" . $debug_output);
 
 			// MuPDF can fail for a number of reasons: password protection, broken document, etc.
 			// ffmpeg can fail if the file is a video format but with no video, etc.
@@ -391,7 +394,7 @@ class Conversion
 	{
 		if ($format === 'png') {
 			// The single '1' at the end is to tell only to render the first page
-			$cmd = 'mutool draw -i -N -q -F png -o %2$s -w 500 -h 500 -r 72 %1$s 1 2>&1';
+			$cmd = 'mutool draw -i -N -q -F png -o %2$s -w 500 -h 500 -r 72 %1$s 1';
 		}
 		elseif ($format === 'txt') {
 			$cmd = 'mutool convert -F text -o %2$s %1$s';
@@ -424,8 +427,8 @@ class Conversion
 		}
 
 		$cmd = sprintf($cmd,
-			Utils::escapeshellarg($link ?? $source),
-			Utils::escapeshellarg($destination)
+			Exec::escapeshellarg($link ?? $source),
+			Exec::escapeshellarg($destination)
 		);
 
 		try {
@@ -441,11 +444,11 @@ class Conversion
 	static protected function ffmpeg(string $source, string $destination): bool
 	{
 		$cmd = 'ffmpeg -hide_banner -loglevel error -ss 00:00:02 -i %s '
-			. '-frames:v 1 -f image2 -c png -vf scale="min(900\, iw)":-1 %s 2>&1';
+			. '-frames:v 1 -f image2 -c png -vf scale="min(900\, iw)":-1 %s';
 
 		$cmd = sprintf($cmd,
-			Utils::escapeshellarg($source),
-			Utils::escapeshellarg($destination)
+			Exec::escapeshellarg($source),
+			Exec::escapeshellarg($destination)
 		);
 
 		return self::exec($cmd, $destination);

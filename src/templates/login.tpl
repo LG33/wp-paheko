@@ -33,11 +33,7 @@
 
 	<fieldset>
 		<legend>
-			{if $ssl_enabled}
-				<span class="confirm">{icon shape="lock"} Connexion sécurisée</span>
-			{else}
-				<span class="alert">{icon shape="unlock"} Connexion non-sécurisée</span>
-			{/if}
+			Connexion
 		</legend>
 		<dl>
 			{input type=$id_field.type label=$id_field.label required=true name="id"}
