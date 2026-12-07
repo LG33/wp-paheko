@@ -12,7 +12,13 @@ $csrf_key = 'logout';
 
 $form->runIf(
 	'logout',
-	fn() => $session->logout($all),
+	function () use ($session, $all) {
+		$session->logout($all);
+
+		if (function_exists('wp_logout')) {
+			\wp_logout();
+		}
+	},
 	$csrf_key,
 	'!login.php?logout'
 );
